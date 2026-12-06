@@ -293,8 +293,9 @@ html[data-wide] .app{
     -webkit-text-fill-color:transparent; color:transparent;
   }
   @media (prefers-color-scheme: light){
-    .logo .w1{ background:linear-gradient(180deg,#2f2450 0%,#0b6f88 100%); filter:drop-shadow(0 0 20px rgba(14,147,173,.18)); }
-    .logo .w2{ background:linear-gradient(180deg,#c2185b 0%,#6d3ff0 100%); filter:drop-shadow(0 0 22px rgba(109,63,240,.16)); }
+    /* background 단축 속성은 background-clip을 border-box로 되돌리므로 background-image로 지정한다 */
+    .logo .w1{ background-image:linear-gradient(180deg,#2f2450 0%,#0b6f88 100%); background-clip:text; -webkit-background-clip:text; filter:drop-shadow(0 0 20px rgba(14,147,173,.18)); }
+    .logo .w2{ background-image:linear-gradient(180deg,#c2185b 0%,#6d3ff0 100%); background-clip:text; -webkit-background-clip:text; filter:drop-shadow(0 0 22px rgba(109,63,240,.16)); }
   }
 }
 .logo-kr{
