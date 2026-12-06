@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07040f">
+<title>개인정보처리방침 — 네온 대시</title>
+<meta name="description" content="네온 대시(NEON DASH) 웹게임의 개인정보처리방침입니다. Google AdSense 쿠키·맞춤형 광고 안내와 로컬 저장 기록에 대해 설명합니다.">
+<link rel="canonical" href="https://andxocom-dot.github.io/neondash/privacy.html">
+<meta name="robots" content="index,follow">
+<style>
+:root{
+  color-scheme:dark;
+  --ink:#f5f2ff; --ink-2:#cfc9e8; --dim:#8b84a8;
+  --hair:rgba(255,255,255,.10);
+  --card-bg:rgba(255,255,255,.05); --card-bd:rgba(255,255,255,.08);
+  --acc:#7ceaff; --cy-bd:rgba(124,234,255,.30);
+  --font-ui:"Pretendard", system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --font-num:"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: light){
+  :root{
+    color-scheme:light;
+    --ink:#1b1330; --ink-2:#42365c; --dim:#6f6589;
+    --hair:rgba(60,30,110,.12);
+    --card-bg:rgba(255,255,255,.66); --card-bd:rgba(60,30,110,.08);
+    --acc:#0a8ea8; --cy-bd:rgba(10,142,168,.28);
+  }
+}
+*{ box-sizing:border-box; }
+html{ overflow-x:hidden; -webkit-text-size-adjust:100%; }
+body{
+  margin:0;
+  overflow-x:hidden;
+  min-height:100vh; min-height:100dvh;
+  background:
+    radial-gradient(120% 70% at 50% -10%, rgba(124,58,237,.30), transparent 62%),
+    linear-gradient(180deg, #0a0616, #07040f);
+  color:var(--ink);
+  font-family:var(--font-ui);
+}
+@media (prefers-color-scheme: light){
+  body{ background:radial-gradient(120% 70% at 50% -10%, rgba(167,139,250,.28), transparent 62%), linear-gradient(180deg,#fbf9ff,#f1edfb); }
+}
+.doc{
+  max-width:720px;
+  margin:0 auto;
+  padding:34px 20px calc(40px + env(safe-area-inset-bottom));
+  color:var(--ink);
+}
+.back-link{
+  display:inline-block;
+  margin-bottom:18px;
+  font-size:12.5px;
+  color:var(--acc);
+  text-decoration:none;
+  border-bottom:1px solid var(--cy-bd);
+}
+.doc h1{ margin:0 0 6px; font-size:24px; font-weight:800; letter-spacing:-.02em; }
+.doc .meta{ margin:0 0 22px; font-family:var(--font-num); font-size:11px; letter-spacing:.06em; color:var(--dim); }
+.doc h2{ margin:26px 0 8px; font-size:15.5px; font-weight:800; color:var(--ink); }
+.doc p{ margin:0 0 10px; font-size:13.5px; line-height:1.8; color:var(--ink-2); }
+.doc ul{ margin:0 0 10px; padding-left:18px; }
+.doc li{ font-size:13.5px; line-height:1.75; color:var(--ink-2); margin-bottom:4px; }
+.doc a{ color:var(--acc); text-decoration:none; border-bottom:1px solid var(--cy-bd); }
+.doc .box{
+  margin:0 0 14px;
+  padding:16px 18px;
+  border-radius:16px;
+  background:var(--card-bg);
+  border:1px solid var(--card-bd);
+}
+.doc footer{
+  margin-top:30px;
+  padding-top:16px;
+  border-top:1px solid var(--hair);
+  color:var(--dim);
+  font-size:11.5px; line-height:1.9;
+}
+</style>
+</head>
+<body>
+<main class="doc">
+  <a class="back-link" href="./">← 네온 대시로 돌아가기</a>
+  <h1>개인정보처리방침</h1>
+  <p class="meta">시행일 2026년 12월 6일 · 운영 앤드엑스오</p>
+
+  <p>네온 대시(NEON DASH, 이하 "사이트")는 앤드엑스오가 운영하는 무료 웹게임입니다. 이 방침은 사이트를 이용할 때 어떤 정보가 처리되는지, 그리고 이용자가 광고 쿠키와 저장 기록을 어떻게 관리할 수 있는지 설명합니다.</p>
+
+  <h2>1. 사이트가 직접 수집하는 정보</h2>
+  <div class="box">
+    <p>사이트는 회원가입이 없으며, 이름·전화번호·주소·이메일 같은 개인정보를 입력받거나 수집하지 않습니다. 게임을 플레이하는 데 어떤 개인정보도 필요하지 않습니다.</p>
+  </div>
+
+  <h2>2. 브라우저에 저장되는 게임 기록</h2>
+  <p>최고점수, 누적 플레이 횟수, 최고 콤보, 소리 설정은 이용자의 브라우저 <strong>로컬 저장소(localStorage)</strong>에만 저장됩니다. 저장 키는 <code>best_score</code>, <code>total_plays</code>, <code>best_combo</code>, <code>sound_on</code>입니다.</p>
+  <ul>
+    <li>이 기록은 서버로 전송되지 않으며, 운영자를 포함한 다른 사람이 볼 수 없습니다.</li>
+    <li>브라우저의 사이트 데이터를 삭제하면 기록도 함께 삭제됩니다.</li>
+    <li>기록을 남기지 않으려면 브라우저에서 이 사이트의 데이터 저장을 차단하거나 시크릿 모드로 이용하시면 됩니다.</li>
+  </ul>
+
+  <h2>3. Google AdSense와 쿠키</h2>
+  <p>사이트는 Google AdSense를 통해 광고를 게재합니다. 이와 관련해 다음 사항을 알려드립니다.</p>
+  <ul>
+    <li>Google을 비롯한 제3자 판매자는 이용자의 이전 방문 기록을 바탕으로 광고를 게재하기 위해 <strong>쿠키</strong>를 사용할 수 있습니다.</li>
+    <li>Google은 광고 쿠키를 사용해 Google과 그 파트너가 이용자에게 광고를 표시하도록 합니다.</li>
+    <li>이용자는 <a href="https://www.google.com/settings/ads" target="_blank" rel="noopener">Google 광고 설정</a>에서 맞춤형 광고를 끌 수 있습니다.</li>
+    <li><a href="https://www.aboutads.info/choices/" target="_blank" rel="noopener">aboutads.info</a>에서 제3자 판매자의 맞춤형 광고 쿠키를 거부할 수 있습니다.</li>
+    <li>맞춤형 광고를 꺼도 광고는 계속 표시되지만, 이용자의 관심사와 무관한 광고가 나올 수 있습니다.</li>
+    <li>쿠키를 차단하면 일부 광고나 기능이 정상적으로 동작하지 않을 수 있습니다.</li>
+  </ul>
+
+  <h2>4. 호스팅과 접속 기록</h2>
+  <p>사이트는 정적 웹 호스팅 서비스(GitHub Pages)를 통해 제공됩니다. 페이지를 열 때 IP 주소, 브라우저 종류, 요청 시각 같은 기술 정보가 호스팅 사업자의 서버 로그에 기록될 수 있으며, 이는 서비스 제공과 보안을 위한 처리로 호스팅 사업자의 개인정보처리방침을 따릅니다.</p>
+
+  <h2>5. 아동의 개인정보</h2>
+  <p>사이트는 만 14세 미만 아동을 주 대상으로 하지 않으며, 아동의 개인정보를 의도적으로 수집하지 않습니다. 보호자께서 아동의 정보가 수집되었다고 판단되면 아래 문의처로 알려 주시면 확인 후 필요한 조치를 하겠습니다.</p>
+
+  <h2>6. 이용자의 선택</h2>
+  <ul>
+    <li>브라우저 설정에서 쿠키를 삭제하거나 차단할 수 있습니다.</li>
+    <li>Google 광고 설정에서 맞춤형 광고를 끌 수 있습니다.</li>
+    <li>브라우저의 사이트 데이터 삭제로 로컬 저장 기록을 지울 수 있습니다.</li>
+  </ul>
+
+  <h2>7. 방침의 변경</h2>
+  <p>이 방침이 바뀌면 이 페이지에 변경 내용과 시행일을 게시합니다. 중요한 변경이 있을 때는 게임 화면에서도 안내합니다.</p>
+
+  <h2>8. 문의처</h2>
+  <p>개인정보 처리에 관한 문의는 <a href="mailto:andxo.com@gmail.com">andxo.com@gmail.com</a>으로 보내 주세요.</p>
+
+  <footer>
+    앤드엑스오 · 네온 대시 (NEON DASH) · <a href="./">게임으로</a> · <a href="https://andxo.com/">andxo.com</a>
+  </footer>
+</main>
+</body>
+</html>
