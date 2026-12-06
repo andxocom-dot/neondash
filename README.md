@@ -14,6 +14,7 @@
 | `index.html` | 게임 본체(캔버스·HUD·오버레이) + 게임 소개/조작법/점수 규칙/광고·개인정보 안내 섹션 + AdSense 자동 광고 스크립트 |
 | `privacy.html` | 한국어 개인정보처리방침 (AdSense 쿠키·맞춤형 광고, localStorage 기록, 호스팅 로그, 문의처) |
 | `ads.txt` | 애드센스 퍼블리셔 인증 — `google.com, pub-7999144867236526, DIRECT, f08c47fec0942fa0` |
+| `favicon.svg` | 브라우저 탭 아이콘 |
 | `.nojekyll` | GitHub Pages에서 Jekyll 처리를 건너뛰도록 하는 빈 파일 |
 
 ## 게임 규칙 (요약)
