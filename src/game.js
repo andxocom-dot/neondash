@@ -957,13 +957,15 @@ class Game {
     this.lastSpawnAt = this.time;
     this.recentWaves = (this.recentWaves || []).concat(wave.id).slice(-3);
 
-    /* coin line: prefer a lane on the safe route, else bait the dash lane */
-    const coinLane = free.length ? pick(free) : (last.dash.length ? pick(last.dash) : 1);
+    /* coin line: only in a lane that is open for the whole wave (or, for waves that
+       close every lane at some step, past the last step) so it never leads into a gate */
+    const inter = wave.segs.reduce((acc, seg) => acc.filter((l) => seg.free.includes(l)), [0, 1, 2]);
+    const coinLane = inter.length ? pick(inter) : (free.length ? pick(free) : (last.dash.length ? pick(last.dash) : 1));
+    const coinLead = (inter.length ? rand(90, 260) : this.prevLastDz + rand(90, 260));
     if (Math.random() < 0.85) {
       const n = 3 + ((Math.random() * 3) | 0);
-      const startZ = SPAWN_Z + rand(90, 260);
       for (let i = 0; i < n; i++) {
-        this.coins.push({ lane: coinLane, z: startZ + i * 95, taken: false, seed: Math.random() * 6 });
+        this.coins.push({ lane: coinLane, z: SPAWN_Z + coinLead + i * 95, taken: false, seed: Math.random() * 6 });
       }
     }
 
@@ -972,7 +974,7 @@ class Game {
     if (this.powerupT <= 0) {
       this.powerupT = rand(7, 12);
       const kindP = pick(["shield", "magnet", "over"]);
-      this.powerups.push({ kind: kindP, lane: coinLane, z: SPAWN_Z + 240, taken: false, seed: Math.random() * 6 });
+      this.powerups.push({ kind: kindP, lane: coinLane, z: SPAWN_Z + coinLead + 240 + rand(0, 120), taken: false, seed: Math.random() * 6 });
     }
 
     this.spawnT = this.spawnGap();
