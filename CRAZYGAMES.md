@@ -48,6 +48,20 @@ Highscore, Skill, Touch-friendly, HTML5
 **Third-party ads**: none in the build; only the CrazyGames SDK is used.
 **External links**: none.
 
+## Store cover images
+
+Ready-to-upload, exact CrazyGames sizes, no borders, only the `NEON DASH` title as text:
+
+| File | Size | Use |
+| --- | --- | --- |
+| `store-assets/cover-landscape-1920x1080.png` | 1920×1080 (16:9) | landscape / main cover |
+| `store-assets/cover-portrait-800x1200.png` | 800×1200 (2:3) | portrait thumbnail |
+| `store-assets/cover-square-800x800.png` | 800×800 (1:1) | square thumbnail |
+
+Source renders live in `downloads/neondash-cover-16x9.png`, `-2x3.png`, `-1x1.png`.
+`store-assets/` is deliberately outside the package allowlist in `tools/build_dist.py`,
+so the covers never enter `dist/neondash-crazygames.zip`.
+
 ## SDK v3 integration checklist
 
 | Requirement | Where | Notes |
