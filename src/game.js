@@ -292,6 +292,7 @@ class Game {
     this.patternCount = 0;
     this.revived = false;
     this.doubled = false;
+    this.coinsBanked = 0;
     this.hitstop = 0;
     this.shake = 0;
     this.timeScale = 1;
@@ -317,9 +318,10 @@ class Game {
     audio.sfx("crash");
     this.burst(this.px(this.player.lanePos, 0), this.base - this.laneW * 0.3, 46, "#ff5fa2", 1.4);
 
-    const p = store.profile();
     this.isNewBest = store.setBest(this.score, this.mult);
-    store.addCoins(this.coinsRun);
+    // only bank what has not been banked yet (a revive keeps earlier coins)
+    store.addCoins(Math.max(0, this.coinsRun - this.coinsBanked));
+    this.coinsBanked = this.coinsRun;
     store.bumpRuns();
     this.runsSinceAd += 1;
     this.save = store.profile();
@@ -351,7 +353,8 @@ class Game {
   quitToTitle() {
     if (this.state === "play" || this.state === "pause") {
       // bank what was collected so nothing is lost
-      store.addCoins(this.coinsRun);
+      store.addCoins(Math.max(0, this.coinsRun - this.coinsBanked));
+      this.coinsBanked = this.coinsRun;
       store.bumpRuns();
       this.coinsRun = 0;
       cg.gameplayStop();
