@@ -81,14 +81,23 @@ so the covers never enter `dist/neondash-crazygames.zip`.
 
 ## Build & test evidence
 
-- Package: `dist/neondash-crazygames.zip` (9 files, 139 KiB raw / 38 KiB zipped, no debug hook)
+- Package: `dist/neondash-crazygames.zip` (9 files, 148.9 KiB raw / 40.2 KiB zipped, no debug hook)
 - Tested with headless Chromium (Playwright) against a local HTTP server:
-  - desktop 1280×720 and mobile 390×844 (DPR 2/3): **0 console errors, 0 page errors**
+  - desktop 1280×720 and mobile 390×844 (DPR 2): **0 console errors, 0 page errors**
   - played start → lane change → dash → crash → game over → retry → hangar purchase → language switch
-  - 72-second autopilot run: sectors 1→3, palettes switching, Overdrive firing, particles bounded
-  - mocked SDK: `init`, `loadingStart/Stop`, `gameplayStart/Stop`, `happytime`, `ad:rewarded`,
-    `ad:midgame`, mute listener all observed; revive, double-coins, adblock and ad-error paths verified
-- Screenshots: `downloads/neondash-v2-desktop.png`, `downloads/neondash-v2-mobile.png`
+  - packaged `dist` zip re-tested at both sizes: boots, plays, no console errors, debug hook absent
+  - difficulty pass (v2.1 "arcade tempo"): base speed 560 → 800, sector length 24 s → 15 s,
+    speed per sector 96 → 140 (cap 1720 → 2350), spawn gap 1.22 s → 1.18…0.50 s,
+    phase-dash cooldown 1.55 s → 1.18 s, BGM BPM ceiling 132 → 148
+  - 45 s autopilot run: sector 3 entered at 32 s, 40 waves, 10 different wave types,
+    x8 combo, 0 deaths
+  - 75 s instrumented run: sectors 1 → 5, all 13 wave types spawned, 75 waves (1.0/s)
+  - high-sector stress (jumped to sector 9): 2,125 px/s world speed, 69 waves in 32 s, no errors
+  - no-input run: game over in 5–7 s (sector 1), compared with 8.8 s before the pass
+  - same autopilot on the previous build: survived the full 45 s untouched (sector 2 at 26 s)
+  - mocked SDK (unchanged since the v2 pass): `init`, `loadingStart/Stop`, `gameplayStart/Stop`, `happytime`,
+    `ad:rewarded`, `ad:midgame`, mute listener all observed; revive, double-coins, adblock and ad-error paths verified
+- Screenshots: `downloads/neondash-v2-hard-desktop.png`, `downloads/neondash-v2-hard-mobile.png`, `downloads/neondash-v2-title.png`
 
 ## Suggested upload settings
 

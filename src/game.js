@@ -12,11 +12,11 @@ import * as store from "./store.js";
 /* ---------------- tuning ---------------- */
 const SPAWN_Z = 1650;
 const FOCAL = 430;
-const BASE_SPEED = 560;
-const SPEED_PER_SECTOR = 96;
-const SPEED_CAP = 1720;
-const SECTOR_TIME = 24;
-const DASH_CD = 1.55;
+const BASE_SPEED = 800;
+const SPEED_PER_SECTOR = 140;
+const SPEED_CAP = 2350;
+const SECTOR_TIME = 15;
+const DASH_CD = 1.18;
 const PHASE_TIME = 0.3;
 const OVERDRIVE_TIME = 6.5;
 const MAX_PARTICLES = 420;
@@ -76,7 +76,11 @@ class Game {
     this.overdriveActive = false;
     this.overdriveT = 0;
     this.readyT = 0;
-    this.spawnT = 1.2;
+    this.spawnT = 0.8;
+    this.patternCount = 0;
+    this.prevFree = [0, 1, 2];
+    this.prevLastDz = 0;
+    this.lastSpawnAt = null;
     this.powerupT = 7;
     this.runsSinceAd = 0;
     this.revived = false;
@@ -287,9 +291,13 @@ class Game {
     this.overdriveActive = false;
     this.overdriveT = 0;
     this.readyT = 0;
-    this.spawnT = 1.9;
+    this.spawnT = rand(0.65, 0.82);
     this.powerupT = rand(6, 9);
     this.patternCount = 0;
+    this.prevFree = [0, 1, 2];
+    this.prevLastDz = 0;
+    this.lastSpawnAt = null;
+    this.recentWaves = [];
     this.revived = false;
     this.doubled = false;
     this.coinsBanked = 0;
@@ -442,7 +450,10 @@ class Game {
     this.comboT = 0;
     this.hitstop = 0;
     this.shake = 0;
-    this.spawnT = 1.4;
+    this.spawnT = 1.0;
+    this.prevFree = [0, 1, 2];
+    this.prevLastDz = 0;
+    this.lastSpawnAt = null;
     this.setPanel("play");
     cg.gameplayStart();
     audio.startMusic();
@@ -714,66 +725,257 @@ class Game {
   }
 
   /* ---------------- world spawning ---------------- */
-  spawnPattern() {
-    const s = this.sector;
-    this.patternCount = (this.patternCount || 0) + 1;
-    const grace = this.patternCount <= 2; // opening patterns never block the player's lane
-    const kinds = ["gate1"];
-    if (s >= 2) kinds.push("barrier");
-    if (s >= 3) kinds.push("gate2", "gate1");
-    if (s >= 4) kinds.push("beam");
-    if (s >= 5) kinds.push("sweeper");
-    if (s >= 7) kinds.push("gate2", "sweeper");
-    const kind = pick(kinds);
-    const free = [];
+  /* Every wave is validated before it enters the field:
+     - it must leave at least one lane the player can actually stand in,
+     - each step must be reachable from the previous step's route in the time
+       the field gives the player (lane changes take real time),
+     - a fully shut wave is only allowed when the phase dash is off cooldown
+       early enough to punch through,
+     - the opening two waves never block the lane the player starts in. */
+  spawnGap() {
+    const base = Math.max(0.50, 1.18 - (this.sector - 1) * 0.115);
+    return base * rand(0.94, 1.06);
+  }
 
-    if (kind === "gate1") {
-      let lane = (Math.random() * 3) | 0;
-      if (grace && lane === this.player.lane) lane = (lane + 1) % 3;
-      this.obstacles.push({ type: "gate1", lane, z: SPAWN_Z, hit: false, passed: false, seed: Math.random() * 10 });
-      free.push(...[0, 1, 2].filter((l) => l !== lane));
-    } else if (kind === "gate2") {
-      const a = Math.random() < 0.5 ? 0 : 1;
-      this.obstacles.push({ type: "gate2", lane: a, lanes: [a, a + 1], z: SPAWN_Z, hit: false, passed: false, seed: Math.random() * 10 });
-      free.push(a === 0 ? 2 : 0);
-    } else if (kind === "barrier") {
-      let lane = (Math.random() * 3) | 0;
-      if (grace && lane === this.player.lane) lane = (lane + 2) % 3;
-      this.obstacles.push({ type: "barrier", lane, z: SPAWN_Z, hit: false, passed: false, seed: Math.random() * 10 });
-      free.push(...[0, 1, 2].filter((l) => l !== lane));
-    } else if (kind === "beam") {
-      let lane = (Math.random() * 3) | 0;
-      if (grace && lane === this.player.lane) lane = (lane + 1) % 3;
-      this.obstacles.push({ type: "beam", lane, z: SPAWN_Z, hit: false, passed: false, seed: Math.random() * 10 });
-      free.push(...[0, 1, 2].filter((l) => l !== lane));
-    } else if (kind === "sweeper") {
-      const dir = Math.random() < 0.5 ? 1 : -1;
-      const lanePos = dir > 0 ? 0 : 2;
-      this.obstacles.push({
-        type: "sweeper", lane: lanePos, lanePos, dir, z: SPAWN_Z, hit: false, passed: false,
-        seed: Math.random() * 10, sweepSpeed: rand(0.6, 0.95),
-      });
-      this.obstacles[this.obstacles.length - 1].left = Math.random() < 0.6;
-      free.push(0, 1, 2);
+  speedNow() {
+    return Math.max(BASE_SPEED, this.speed);
+  }
+
+  mkObs(type, lane, dz = 0) {
+    lane = clamp(Math.round(lane), 0, 2);
+    const o = { type, lane, z: SPAWN_Z + dz, hit: false, passed: false, seed: Math.random() * 10 };
+    if (type === "gate2") o.lanes = [lane, lane + 1];
+    if (type === "sweeper") {
+      o.lanePos = lane;
+      o.dir = lane === 2 ? -1 : 1;
+      o.sweepSpeed = clamp(rand(0.72, 0.96) + (this.sector - 1) * 0.02, 0.72, 1.18);
+      o.left = Math.random() < 0.6;
+    }
+    return o;
+  }
+
+  /* lanes a sweeper will be sitting in when it crosses the impact line */
+  sweeperPassLanes(o) {
+    const T = Math.max(0.05, (o.z - 20) / this.speedNow());
+    let pos = o.lanePos;
+    let dir = o.dir;
+    const touched = new Set();
+    const step = 0.016;
+    for (let t = 0; t < T + 0.32; t += step) {
+      if (t > T - 0.24) {
+        for (let l = 0; l < 3; l++) if (Math.abs(l - pos) < 0.75) touched.add(l);
+      }
+      pos += dir * o.sweepSpeed * step;
+      if (pos > 2) { pos = 2; dir = -1; }
+      if (pos < 0) { pos = 0; dir = 1; }
+    }
+    if (!touched.size) touched.add(clamp(Math.round(o.lanePos), 0, 2));
+    return [...touched];
+  }
+
+  /* split a wave into impact steps (same z = same instant) and work out the lanes
+     that stay usable at each step, plus the lanes a dash could punch through */
+  waveSegments(obs) {
+    const zs = [...new Set(obs.map((o) => o.z))].sort((a, b) => a - b);
+    return zs.map((z) => {
+      const group = obs.filter((o) => o.z === z);
+      let free = [0, 1, 2];
+      const dash = [];
+      for (const o of group) {
+        if (o.type === "gate2") free = free.filter((l) => !o.lanes.includes(l));
+        else if (o.type === "sweeper") {
+          const touched = this.sweeperPassLanes(o);
+          free = free.filter((l) => !touched.includes(l));
+        } else if (o.type === "barrier") {
+          free = free.filter((l) => l !== o.lane);
+          dash.push(o.lane);
+        } else {
+          free = free.filter((l) => l !== o.lane);
+        }
+      }
+      return { dz: z - SPAWN_Z, free, dash };
+    });
+  }
+
+  isWaveFair(wave, gap, grace) {
+    const speed = this.speedNow();
+    let passable = this.prevFree && this.prevFree.length ? this.prevFree.slice() : [0, 1, 2];
+    let prevT = this.lastSpawnAt == null
+      ? -99
+      : (SPAWN_Z + (this.prevLastDz || 0)) / speed - gap;
+    let dashUsed = false;
+    let first = true;
+    for (const seg of wave.segs) {
+      const t = (SPAWN_Z + seg.dz) / speed;
+      let options = seg.free.slice();
+      let usesDash = false;
+      if (!options.length) {
+        if (!seg.dash.length || dashUsed) return false;
+        options = seg.dash.slice();
+        usesDash = true;
+        /* only when the dash will be back by the time that step arrives */
+        if (this.player.dashCd > t - 0.3) return false;
+      }
+      if (grace && first && !options.includes(this.player.lane)) return false;
+      let dist = 3;
+      for (const a of passable) for (const b of options) dist = Math.min(dist, Math.abs(a - b));
+      if (t - prevT < 0.13 * dist + 0.13) return false;
+      passable = options;
+      prevT = t;
+      dashUsed = dashUsed || usesDash;
+      first = false;
+    }
+    return true;
+  }
+
+  patternPool() {
+    const s = this.sector;
+    const pool = [
+      { id: "gate1", min: 1, w: 20 },
+      { id: "gate2", min: 1, w: 18 },
+      { id: "barrier", min: 1, w: 12 },
+      { id: "gate1barrier", min: 1, w: 9 },
+      { id: "beam", min: 2, w: 14 },
+      { id: "zigzag", min: 2, w: 12 },
+      { id: "beampair", min: 2, w: 8 },
+      { id: "sweeper", min: 2, w: 11 },
+      { id: "gauntlet", min: 3, w: 12 },
+      { id: "sweepergate", min: 3, w: 9 },
+      { id: "tactical", min: 3, w: 9 },
+      { id: "twinbarrier", min: 3, w: 6 },
+      { id: "sweeperbeam", min: 5, w: 7 },
+    ].filter((p) => s >= p.min);
+    /* never three of the same wave in a row */
+    const hist = this.recentWaves || [];
+    if (hist.length >= 2 && hist[hist.length - 1] === hist[hist.length - 2]) {
+      for (const p of pool) if (p.id === hist[hist.length - 1]) p.w *= 0.15;
+    }
+    return pool;
+  }
+
+  pickPattern(pool) {
+    let total = 0;
+    for (const p of pool) total += p.w;
+    let roll = Math.random() * total;
+    for (const p of pool) {
+      roll -= p.w;
+      if (roll <= 0) return p;
+    }
+    return pool[pool.length - 1];
+  }
+
+  buildWave(id) {
+    const laneAny = () => (Math.random() * 3) | 0;
+    const otherLane = (l) => (l + 1 + ((Math.random() * 2) | 0)) % 3;
+    const gateStart = () => (Math.random() < 0.5 ? 0 : 1);
+    /* a second step is placed in time, not distance, so it stays dodgeable at every speed */
+    const stagger = () => this.speedNow() * rand(0.40, 0.46);
+    switch (id) {
+      case "gate1":
+        return { obs: [this.mkObs("gate1", laneAny())] };
+      case "gate2":
+        return { obs: [this.mkObs("gate2", gateStart())] };
+      case "barrier":
+        return { obs: [this.mkObs("barrier", laneAny())] };
+      case "gate1barrier": {
+        const b = laneAny();
+        return { obs: [this.mkObs("barrier", b), this.mkObs("gate1", otherLane(b))] };
+      }
+      case "beam":
+        return { obs: [this.mkObs("beam", laneAny())] };
+      case "beampair": {
+        const b = laneAny();
+        return { obs: [this.mkObs("beam", b), this.mkObs("gate1", otherLane(b))] };
+      }
+      case "zigzag": {
+        const a = gateStart();
+        return { obs: [this.mkObs("gate2", a), this.mkObs("gate2", a === 0 ? 1 : 0, stagger())] };
+      }
+      case "sweeper":
+        return { obs: [this.mkObs("sweeper", Math.random() < 0.5 ? 0 : 2)] };
+      case "gauntlet": {
+        const first = laneAny();
+        return { obs: [this.mkObs("gate1", first), this.mkObs("gate1", otherLane(first), stagger())] };
+      }
+      case "sweepergate": {
+        const sw = this.mkObs("sweeper", Math.random() < 0.5 ? 0 : 2);
+        return { obs: [sw, this.mkObs("gate1", laneAny(), stagger())] };
+      }
+      case "tactical": {
+        /* two lanes of laser gate + one low barrier: no open lane, dash the barrier */
+        const g = gateStart();
+        return { obs: [this.mkObs("gate2", g), this.mkObs("barrier", g === 0 ? 2 : 0)] };
+      }
+      case "twinbarrier": {
+        const b = laneAny();
+        return { obs: [this.mkObs("barrier", b), this.mkObs("barrier", otherLane(b))] };
+      }
+      case "sweeperbeam": {
+        const sw = this.mkObs("sweeper", Math.random() < 0.5 ? 0 : 2);
+        return { obs: [sw, this.mkObs("beam", (laneAny() + 1) % 3, stagger())] };
+      }
+      default:
+        return { obs: [this.mkObs("gate1", laneAny())] };
+    }
+  }
+
+  spawnPattern() {
+    const gap = this.lastSpawnAt == null ? 1.2 : clamp(this.time - this.lastSpawnAt, 0.4, 2.5);
+    const lead = gap - (this.prevLastDz || 0) / this.speedNow();
+    if (this.lastSpawnAt != null && lead < 0.22) {
+      /* give the player a real reaction beat after a staggered wave */
+      this.spawnT = 0.22 - lead + rand(0, 0.06);
+      return;
+    }
+    this.patternCount = (this.patternCount || 0) + 1;
+    const grace = this.patternCount <= 2;
+    const pool = this.patternPool();
+
+    let wave = null;
+    for (let i = 0; i < 12; i++) {
+      const cand = this.pickPattern(pool);
+      const w = this.buildWave(cand.id);
+      w.id = cand.id;
+      w.segs = this.waveSegments(w.obs);
+      if (this.isWaveFair(w, gap, grace)) { wave = w; break; }
+    }
+    if (!wave) {
+      /* gate1 always leaves two lanes: block one of the lanes the player is NOT on */
+      const keep = this.prevFree && this.prevFree.length && this.prevFree.length < 3 ? this.prevFree : [0, 1, 2];
+      const candidates = [0, 1, 2].filter((l) => !keep.includes(l) && !(grace && l === this.player.lane));
+      const lane = candidates.length ? pick(candidates) : (this.player.lane + 1) % 3;
+      const obs = [this.mkObs("gate1", lane)];
+      wave = { id: "gate1", obs, segs: this.waveSegments(obs) };
     }
 
-    // coin line in a free lane
-    if (free.length && Math.random() < 0.85) {
-      const lane = pick(free);
+    for (const o of wave.obs) this.obstacles.push(o);
+
+    const last = wave.segs[wave.segs.length - 1];
+    const free = last.free.length ? last.free : [];
+    this.prevFree = free.length ? free.slice() : [0, 1, 2];
+    this.prevLastDz = Math.max(...wave.obs.map((o) => o.z)) - SPAWN_Z;
+    this.lastSpawnAt = this.time;
+    this.recentWaves = (this.recentWaves || []).concat(wave.id).slice(-3);
+
+    /* coin line: prefer a lane on the safe route, else bait the dash lane */
+    const coinLane = free.length ? pick(free) : (last.dash.length ? pick(last.dash) : 1);
+    if (Math.random() < 0.85) {
       const n = 3 + ((Math.random() * 3) | 0);
       const startZ = SPAWN_Z + rand(90, 260);
       for (let i = 0; i < n; i++) {
-        this.coins.push({ lane, z: startZ + i * 95, taken: false, seed: Math.random() * 6 });
+        this.coins.push({ lane: coinLane, z: startZ + i * 95, taken: false, seed: Math.random() * 6 });
       }
     }
 
-    // powerup
+    /* powerup */
     this.powerupT -= 1;
     if (this.powerupT <= 0) {
       this.powerupT = rand(7, 12);
       const kindP = pick(["shield", "magnet", "over"]);
-      this.powerups.push({ kind: kindP, lane: pick(free.length ? free : [0, 1, 2]), z: SPAWN_Z + 240, taken: false, seed: Math.random() * 6 });
+      this.powerups.push({ kind: kindP, lane: coinLane, z: SPAWN_Z + 240, taken: false, seed: Math.random() * 6 });
     }
+
+    this.spawnT = this.spawnGap();
   }
 
   /* ---------------- update ---------------- */
@@ -808,12 +1010,12 @@ class Game {
       this.theme = themeForSector(this.sector);
       audio.setSector(this.sector);
       audio.sfx("sector");
-      this.banner = { text: t("newSector") + " " + this.sector, sub: this.theme.name, life: 2.2, max: 2.2, color: this.theme.edge };
+      this.banner = { text: t("newSector") + " " + this.sector, sub: this.theme.name, life: 1.7, max: 1.7, color: this.theme.edge };
       this.addScore(120 * this.sector * (this.overdriveActive ? 2 : 1), null, null);
       this.shake = 6;
     }
 
-    const targetSpeed = Math.min(SPEED_CAP, BASE_SPEED + (this.sector - 1) * SPEED_PER_SECTOR + (this.sectorT / SECTOR_TIME) * 40);
+    const targetSpeed = Math.min(SPEED_CAP, BASE_SPEED + (this.sector - 1) * SPEED_PER_SECTOR + (this.sectorT / SECTOR_TIME) * 55);
     this.speed = lerp(this.speed, targetSpeed * (this.overdriveActive ? 1.22 : 1), 1 - Math.pow(0.02, dt));
     this.distance += this.speed * dt;
 
@@ -868,11 +1070,7 @@ class Game {
 
     // spawning
     this.spawnT -= dt;
-    if (this.spawnT <= 0) {
-      this.spawnPattern();
-      const gap = Math.max(0.72, 1.22 - (this.sector - 1) * 0.035);
-      this.spawnT = gap * rand(0.92, 1.15);
-    }
+    if (this.spawnT <= 0) this.spawnPattern();
 
     this.updateObjects(dt);
   }

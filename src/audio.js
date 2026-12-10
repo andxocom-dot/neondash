@@ -91,7 +91,7 @@ export class AudioEngine {
 
   setSector(sector) {
     this.sector = Math.max(1, sector | 0);
-    this.bpm = Math.min(132, 98 + (this.sector - 1) * 3);
+    this.bpm = Math.min(148, 104 + (this.sector - 1) * 5);
   }
 
   /* ---------------- music ---------------- */
@@ -137,6 +137,7 @@ export class AudioEngine {
 
     // kick
     if (pos % 4 === 0) this.kick(t, 0.85);
+    if (s >= 5 && (pos === 6 || pos === 14)) this.kick(t, 0.55);
     // snare
     if (pos === 4 || pos === 12) this.snare(t, 0.16);
     // hats
