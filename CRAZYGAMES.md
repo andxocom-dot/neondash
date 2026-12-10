@@ -81,7 +81,7 @@ so the covers never enter `dist/neondash-crazygames.zip`.
 
 ## Build & test evidence
 
-- Package: `dist/neondash-crazygames.zip` (9 files, 148.9 KiB raw / 40.2 KiB zipped, no debug hook)
+- Package: `dist/neondash-crazygames.zip` (9 files, 149.2 KiB raw / 40.3 KiB zipped, no debug hook)
 - Tested with headless Chromium (Playwright) against a local HTTP server:
   - desktop 1280×720 and mobile 390×844 (DPR 2): **0 console errors, 0 page errors**
   - played start → lane change → dash → crash → game over → retry → hangar purchase → language switch
