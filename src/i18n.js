@@ -43,6 +43,8 @@ const STRINGS = {
     ctlDash: "Phase dash",
     ctlSwipeUp: "swipe up",
     ctlPause: "Pause",
+    ctlMouse: "Mouse",
+    ctlMouseHint: "Click left / right to switch · center to dash",
     ctlGoal: "Dodge gates, dash barriers, chain combos",
 
     gameOver: "Game Over",
@@ -132,6 +134,8 @@ const STRINGS = {
     ctlDash: "페이즈 대시",
     ctlSwipeUp: "위로 스와이프",
     ctlPause: "일시정지",
+    ctlMouse: "마우스",
+    ctlMouseHint: "좌/우 클릭으로 이동 · 가운데 클릭은 대시",
     ctlGoal: "게이트 회피, 배리어 대시, 콤보 연결",
 
     gameOver: "게임 오버",

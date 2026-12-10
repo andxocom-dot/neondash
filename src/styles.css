@@ -485,13 +485,33 @@ canvas#stage{
 /* small screens */
 @media (max-height:520px){
   .logo{font-size:clamp(30px,7vw,44px)}
-  .panel{padding:16px 16px 14px;border-radius:18px}
+  .panel{padding:12px 14px 10px;border-radius:16px}
   .legend{display:none}
-  .res-grid{margin:8px 0}
-  .bigscore{font-size:clamp(30px,7vw,40px);margin:6px 0 2px}
-  .btn-primary{width:auto;min-width:190px;margin:0 auto}
-  .title-wrap{gap:10px}
+  .res-grid{margin:6px 0;gap:5px}
+  .res{padding:5px 4px}
+  .res b{font-size:13px;margin-top:1px}
+  .res span{font-size:7px}
+  .bigscore{font-size:clamp(28px,6.4vw,36px);margin:4px 0 2px}
+  .verdict{font-size:18px}
+  .verdict-sub{font-size:9.5px;margin-top:2px}
+  .btn-primary{width:auto;min-width:190px;margin:0 auto;padding:10px 18px}
+  .btn{padding:9px 12px}
+  .btn-primary.play{padding:11px 18px;font-size:15px}
+  .title-wrap{gap:8px}
   .tagline{display:none}
+  .stat-chips{margin-top:0}
+  .adzone{gap:5px;margin-bottom:6px}
+  .adnote{display:none}
+  .hangar-foot{margin-top:6px}
+  .shipcard canvas{height:38px}
+  .upg{padding:6px 9px;margin-bottom:5px}
+  .pause-stats{margin:8px 0}
+  .overlay{padding:8px 10px}
+}
+@media (max-height:400px){
+  .logo{font-size:26px}
+  .bigscore{font-size:26px}
+  .res-grid.gone{display:none}
 }
 @media (max-width:420px){
   .scorebox{padding:6px 10px 7px}
