@@ -1,74 +1,83 @@
-# 네온 대시 (NEON DASH)
+# 네온 대시 (NEON DASH) — CrazyGames edition
 
-두 개의 레인을 오가며 레이저 게이트를 피하고 코인을 모으는 **60초 원터치 아케이드 웹게임**입니다.
-설치·회원가입 없이 브라우저에서 바로 플레이하며, Google AdSense 광고가 붙어 있습니다.
+3레인 하이스피드 네온 서킷을 달리는 **무한 아케이드 러너**입니다.
+레이저 게이트를 피하고, 낮은 펄스 배리어는 **페이즈 대시**로 통과하며, 아슬아슬한 회피와 콤보로
+오버드라이브를 충전해 무적 질주를 터뜨립니다. 섹터가 오를수록 속도·패턴·배경 팔레트가 바뀝니다.
 
-- 테스트 라이브: <https://andxocom-dot.github.io/neondash/>
-- 저장소: <https://github.com/andxocom-dot/neondash>
-- 운영: 앤드엑스오 (<https://andxo.com/>)
+- **CrazyGames SDK v3 내장**: 로딩/게임플레이 상태, 플랫폼 음소거 동기화, 데이터 저장,
+  미드게임·리워드 광고(부활 / 코인 2배)를 안전한 래퍼로 호출합니다.
+- **영어 기본 + 한국어 전환** (타이틀/격납고에서 EN·KO)
+- **순수 정적 파일**: 빌드 없음. 외부 라이브러리·폰트·이미지·오디오 파일 0개(사운드는 WebAudio 합성).
+- 용량: 패키지 **약 38 KiB** (zip) — CrazyGames 20MB 제한 대비 여유.
+
+## 플레이 방법
+
+| 동작 | 데스크탑 | 모바일 |
+| --- | --- | --- |
+| 레인 이동 | `A` `D` 또는 `←` `→` | 좌우 스와이프 / 화면 좌·우 탭 |
+| 페이즈 대시 | `Space` `W` `↑` | 위로 스와이프 / DASH 버튼 |
+| 일시정지 | `P` `Esc` | 상단 일시정지 버튼 |
+
+- **게이트 / 더블 게이트**: 레인을 바꿔 피합니다. 대시 중에는 통과됩니다.
+- **로우 펄스 배리어**: 대시로 뚫거나 레인을 바꿉니다. 대시 통과 시 보너스.
+- **레인 빔**: 경고 표시 후 발사됩니다. 경고 중에 레인을 비웁니다.
+- **스위퍼 드론**: 좌우로 움직이며 레인을 막습니다.
+- **코인 / 니어미스**: 콤보 → 최대 **x8** 배수. 게이지가 차면 **오버드라이브**(무적·2배 점수)가
+  자동 또는 대시 입력으로 발동합니다.
+- **파워업**: Shield(충돌 1회 방어) · Magnet(코인 흡수) · Overdrive 충전.
+- **격납고**: 코인으로 기체 5종 해금, 영구 업그레이드 3종(자석 지속·오버드라이브 충전·시작 실드).
+- 점수·코인·해금·설정은 CrazyGames `SDK.data`(+`localStorage` 미러)에 저장됩니다.
 
 ## 파일 구성
 
 | 파일 | 설명 |
 | --- | --- |
-| `index.html` | 게임 본체(캔버스·HUD·오버레이) + 게임 소개/조작법/점수 규칙/광고·개인정보 안내 섹션 + AdSense 자동 광고 스크립트 |
-| `privacy.html` | 한국어 개인정보처리방침 (AdSense 쿠키·맞춤형 광고, localStorage 기록, 호스팅 로그, 문의처) |
-| `ads.txt` | 애드센스 퍼블리셔 인증 — `google.com, pub-7999144867236526, DIRECT, f08c47fec0942fa0` |
-| `favicon.svg` | 브라우저 탭 아이콘 |
-| `.nojekyll` | GitHub Pages에서 Jekyll 처리를 건너뛰도록 하는 빈 파일 |
+| `index.html` | 게임 셸(캔버스·HUD·오버레이) — 상대경로만 사용, SDK 스크립트 1개 |
+| `src/game.js` | 엔진: 2.5D 원근 트랙, 스포너, 충돌, 콤보/오버드라이브, 렌더링, 입력, UI |
+| `src/sdk.js` | CrazyGames SDK v3 안전 래퍼(init·loading·gameplay·mute·data·ads, 모두 try/catch) |
+| `src/audio.js` | WebAudio 프로시저럴 신스웨이브 BGM + SFX (오디오 파일 없음) |
+| `src/i18n.js` | EN/KO 문자열과 전환 |
+| `src/ships.js` | 기체 5종, 업그레이드 정의, 섹터별 팔레트 5종 |
+| `src/store.js` | 프로필 저장/검증(최고점, 코인, 해금, 업그레이드, 언어, 사운드) |
+| `src/styles.css` | 네온 글래스 UI, 반응형/세이프에어리어, 데스크탑 16:9 + 모바일 세로/가로 |
+| `tools/build_dist.py` | 제출용 클린 빌드 + 검증(광고·외부링크·디버그 훅 제거) |
+| `dist/neondash-crazygames.zip` | CrazyGames 업로드용 패키지 |
+| `legacy/index-adsense.html` | 이전 애드센스 단일 페이지(참고용, 패키지 미포함) |
+| `privacy.html`, `ads.txt` | 기존 애드센스 사이트용 문서(게임 패키지 미포함) |
 
-## 게임 규칙 (요약)
+## 로컬에서 실행
 
-- 한 판 **60초**. **15초마다** 속도가 한 단계 올라갑니다(최대 4단계).
-- 모바일은 화면 탭, PC는 `Space` 또는 클릭으로 두 레인을 오갑니다. `Esc`는 일시정지/재개.
-- 코인 **10점 × 콤보 배수**(3초 안에 연속 획득, 3개마다 배수 상승, 최대 x5), 게이트 통과 +5점, 아슬아슬 회피 +8점, **60초 완주 +100점**.
-- 최고점수·플레이 횟수·최고 콤보는 브라우저 `localStorage`(`best_score`, `total_plays`, `best_combo`, `sound_on`)에만 저장됩니다.
-
-## 로컬에서 보기
-
-정적 파일만으로 동작합니다. `index.html`을 브라우저로 열거나,
+ES 모듈을 쓰므로 `file://` 대신 정적 서버로 엽니다.
 
 ```bash
 python3 -m http.server 8000
-# http://localhost:8000
+# http://localhost:8000/  (SDK 없이도 광고 없이 정상 동작)
 ```
 
-## GitHub Pages 배포
+로컬/미리보기 환경에서는 CrazyGames SDK가 `local` 모드로 동작하므로 리워드 광고 버튼이
+자동으로 숨겨집니다(정상 동작). `?debug` 쿼리를 붙이면 `window.__neondash`로 상태를 볼 수 있습니다.
 
-저장소 **Settings → Pages → Build and deployment**
+## 패키지 만들기
 
-- Source: `Deploy from a branch`
-- Branch: `main` / **`/` (root)** → Save
+```bash
+python3 tools/build_dist.py
+```
 
-1~2분 뒤 <https://andxocom-dot.github.io/neondash/> 에 배포됩니다.
-`https://andxocom-dot.github.io/neondash/ads.txt`, `/privacy.html` 도 함께 서빙됩니다.
+- `dist/neondash-crazygames.zip` 생성 (index.html이 zip 루트)
+- 검사: AdSense/구글 광고 스크립트, 외부 링크, `andxo.com` 브랜딩, 앵커 태그,
+  디버그 훅(`window.__neondash`) 포함 시 빌드 실패 → 업로드 전에 자동 차단
 
-## 실제 애드센스 노출: Cloudflare Pages + `andxo.com` 서브도메인
+## CrazyGames 제출
 
-`*.github.io` 임시 주소는 애드센스에 승인된 도메인이 아니어서, 자동 광고가 **빈 슬롯 또는 비노출**로 보이는 것이 정상입니다.
-기존에 승인된 `andxo.com`(퍼블리셔 `ca-pub-7999144867236526`)의 서브도메인에 붙이면 바로 광고가 노출됩니다.
+`CRAZYGAMES.md`에 영문 메타데이터(Title/Tagline/Description/Controls/Tags)와
+SDK 연동 체크리스트를 정리했습니다.
 
-1. Cloudflare 대시보드 → **Workers & Pages** → **Create** → **Pages** → **Connect to Git** → 이 저장소 선택
-2. 빌드 설정
-   - Framework preset: **None**
-   - Build command: *(비움)*
-   - Build output directory: **`/`**
-3. 배포 후 **Custom domains** → `neon.andxo.com` (또는 `game.andxo.com`) 추가
-   - Cloudflare DNS에 CNAME이 자동 생성됩니다. (`andxo.com`이 같은 Cloudflare 계정에 있어야 합니다.)
-4. 애드센스 콘솔 → **사이트**에 `neon.andxo.com` 추가 → 소유 확인
-   - `https://neon.andxo.com/ads.txt` 가 HTTP 200으로 열려야 하며, 이 저장소의 `ads.txt`가 그 역할을 합니다.
-   - 소유 확인은 ads.txt 또는 `<meta name="google-adsense-account">`(이미 `index.html`에 포함)로 통과할 수 있습니다.
-5. 도메인을 옮긴 뒤 아래 값을 새 도메인으로 교체하세요.
-   - `index.html` / `privacy.html`의 `rel="canonical"`
-   - `index.html`의 `og:url`, JSON-LD `url`
-6. 원한다면 GitHub Pages는 그대로 두거나(중복 콘텐츠 방지를 위해 `noindex`), 비활성화해도 됩니다.
+## GitHub Pages
 
-### 애드센스 참고
+`main` 브랜치 루트를 그대로 Pages로 서빙하면 `index.html`이 이 게임으로 노출됩니다
+(`ads.txt`·`privacy.html`은 함께 서빙되지만 게임에는 영향이 없습니다).
+애드센스 버전을 되살리려면 `legacy/index-adsense.html`을 참고하세요.
 
-- 자동 광고의 **앵커 광고**(화면 하단 고정)가 게임 조작을 가릴 수 있습니다. 방해가 되면 AdSense → **광고 → 자동 광고**에서 앵커 광고를 끄거나, 특정 영역을 제외하세요.
-- 게임 페이지만 있는 사이트는 "콘텐츠 부족"으로 보일 수 있어, `index.html` 하단에 게임 소개·조작법·점수 규칙·개인정보처리방침 링크를 함께 두었습니다. 페이지를 추가할 때도 이 구성을 유지하는 편이 좋습니다.
-- 광고 단위를 직접 배치하려면 `index.html`의 AdSense 스크립트 아래에 `<ins class="adsbygoogle">` 블록을 넣고 `(adsbygoogle = window.adsbygoogle || []).push({});`를 호출하면 됩니다.
+## 크레딧
 
-## 문의
-
-© 2026 앤드엑스오 · <andxo.com@gmail.com>
+© 2026 앤드엑스오 · Andxo Studio
