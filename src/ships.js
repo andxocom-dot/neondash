@@ -88,6 +88,22 @@ export const UPGRADES = [
     descKey: "upgShieldDesc",
     nameKey: "startShield",
   },
+  {
+    id: "dash",
+    icon: "bolt",
+    max: 4,
+    cost: (lvl) => 650 + lvl * 700,
+    descKey: "upgDashDesc",
+    nameKey: "dashCore",
+  },
+  {
+    id: "turbo",
+    icon: "shield",
+    max: 3,
+    cost: (lvl) => 1400 + lvl * 1600,
+    descKey: "upgTurboDesc",
+    nameKey: "turboStart",
+  },
 ];
 
 export function upgradeById(id) {

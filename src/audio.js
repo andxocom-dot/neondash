@@ -21,6 +21,7 @@ export class AudioEngine {
     this.musicBus = null;
     this.sfxBus = null;
     this.ducked = false;
+    this.hyper = false;
     this.volume = 0.62;   // master volume (0..1), persisted by the settings screen
     this._lastCoin = 0;
   }
@@ -102,7 +103,13 @@ export class AudioEngine {
 
   setSector(sector) {
     this.sector = Math.max(1, sector | 0);
-    this.bpm = Math.min(148, 104 + (this.sector - 1) * 5);
+    this.bpm = Math.min(this.hyper ? 168 : 148, 104 + (this.sector - 1) * 5 + (this.hyper ? 18 : 0));
+  }
+
+  /** Hyper circuit: lift the tempo for the bonus window. */
+  setHyper(on) {
+    this.hyper = !!on;
+    this.setSector(this.sector);
   }
 
   /* ---------------- music ---------------- */

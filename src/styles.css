@@ -538,9 +538,9 @@ canvas#stage{
   .adnote{display:none}
   .retry-hint{display:none}
   .hangar-foot{margin-top:6px}
-  .shipcard canvas{height:34px}
-  .upg{padding:6px 9px;margin-bottom:5px}
-  .upg .ds{display:none}
+  .shipcard canvas{height:32px}
+  .upg{padding:5px 8px}
+  .shipcard{padding:6px 4px 5px}
   .pause-stats{margin:8px 0}
   .hintbar{font-size:12px;padding:6px 11px;top:calc(56px + env(safe-area-inset-top))}
 }
@@ -629,3 +629,33 @@ canvas#stage{
 .goal-bar i{display:block;height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,var(--cy),var(--vd,var(--vi)));box-shadow:0 0 12px rgba(111,242,255,.55);transition:width .3s ease}
 .goal-note{font-size:12px;color:var(--ink-2);font-weight:700;letter-spacing:.02em}
 .tut-toggle{width:100%;margin-bottom:8px}
+.goal-over{margin:2px 0 10px;text-align:left}
+.goal-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+.goal-row .buy{min-width:70px}
+.history{font-size:12px;color:var(--dim);text-align:center;letter-spacing:.02em;margin:-2px 0 10px;line-height:1.45}
+.history b{color:var(--ink-2);font-family:var(--font-num);font-weight:700}
+.history .hd{color:var(--dim);font-weight:800;letter-spacing:.1em;text-transform:uppercase;margin-right:6px}
+@media (max-height: 600px){
+  .goal-over{margin:2px 0 6px}
+  .history{margin:0 0 6px;font-size:12px}
+}
+
+/* ---------- compact hangar (five ships + five upgrades) ---------- */
+@media (max-height: 720px){
+  .shipcard canvas{height:34px}
+  .shipcard .nm{font-size:12px}
+  .shipcard .badge{font-size:12px;top:3px;right:3px;padding:2px 4px}
+  .shipgrid{gap:5px;margin-bottom:8px}
+  .upg{padding:5px 8px;margin-bottom:0;gap:7px}
+  .upg .ds{display:none}
+  .upg .ico{width:26px;height:26px}
+  .upg .nm{font-size:12px}
+  .upg .nm{white-space:normal;overflow:visible;line-height:1.15}
+  .pips{margin-top:3px}
+  .buy{min-width:58px;padding:7px 8px;font-size:12px;min-height:38px}
+  /* five upgrades need two columns once the viewport gets short */
+  #upgList{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  #upgList .upg{min-width:0}
+  .hangar-foot{margin-top:6px}
+  .hangar-head{margin-bottom:8px}
+}

@@ -21,6 +21,8 @@ const PHASE_TIME = 0.3;
 const OVERDRIVE_TIME = 6.5;
 const MAX_PARTICLES = 420;
 const MIDGAME_EVERY = 2;
+const HYPER_EVERY = 180;   // a bonus section every 3 minutes
+const HYPER_TIME = 15;
 
 /* Fixed simulation step: physics, spawns and scoring advance at 60 Hz no matter
    what the display refresh rate is. The renderer interpolates between steps. */
@@ -235,6 +237,8 @@ class Game {
       "btnHangarPlay", "btnHangarBack", "toast", "hintbar", "btnHowBack", "btnBootRetry",
       "btnSkip", "btnTut", "tutCard", "tutText", "tutIco", "ctrlHint",
       "titleGoal", "titleGoalName", "titleGoalBar", "titleGoalNote",
+      "titleDaily", "titleStreak", "overGoal", "overGoalName", "overGoalBar",
+      "overGoalNote", "btnOverBuy", "overHistory",
     ];
     this.dom = {};
     for (const id of ids) this.dom[id] = $(id);
@@ -265,6 +269,7 @@ class Game {
     click("btnBootRetry", () => location.reload());
     click("btnSkip", () => this.endTutorial(false));
     click("btnTut", () => this.toggleTutorial());
+    click("btnOverBuy", () => this.buyNextGoal());
 
     /* The whole result screen is a retry button (buttons keep their own jobs). */
     this.panels.filter((p) => p.dataset.overlay === "over").forEach((p) => {
@@ -310,15 +315,57 @@ class Game {
     const options = [];
     for (const up of UPGRADES) {
       const lvl = prof.upg[up.id] || 0;
-      if (lvl < up.max) options.push({ nameKey: up.nameKey, label: `${t(up.nameKey)} · ${t("level")} ${lvl + 1}`, cost: up.cost(lvl) });
+      if (lvl < up.max) {
+        options.push({ kind: "upg", id: up.id, level: lvl + 1,
+                       label: `${t(up.nameKey)} · ${t("level")} ${lvl + 1}`, cost: up.cost(lvl) });
+      }
     }
     for (const ship of SHIPS) {
-      if (!prof.owned.includes(ship.id)) options.push({ label: ship.name, cost: ship.price });
+      if (!prof.owned.includes(ship.id)) options.push({ kind: "ship", id: ship.id, label: ship.name, cost: ship.price });
     }
     if (!options.length) return null;
     options.sort((a, b) => a.cost - b.cost);
     const next = options[0];
-    return { label: next.label, cost: next.cost, have: prof.coins, left: Math.max(0, next.cost - prof.coins) };
+    return { ...next, have: prof.coins, left: Math.max(0, next.cost - prof.coins) };
+  }
+
+  /** One tap from the result screen to the next permanent unlock. */
+  buyNextGoal() {
+    const g = this.nextGoal();
+    if (!g || g.left > 0) return;
+    if (!store.spendCoins(g.cost)) return;
+    if (g.kind === "upg") store.setUpgrade(g.id, g.level);
+    else { store.unlockShip(g.id); store.setShip(g.id); }
+    this.save = store.profile();
+    audio.sfx("buy");
+    this.toast(t("upgradeBought") + " · " + g.label, "good");
+    this.renderOverGoal();
+    this.renderGoal();
+  }
+
+  renderOverGoal() {
+    const box = this.dom.overGoal;
+    if (!box) return;
+    const g = this.nextGoal();
+    if (!g) { box.style.display = "none"; return; }
+    box.style.display = "";
+    this.dom.overGoalName.textContent = `${g.label} · ◈ ${fmt(g.cost)}`;
+    this.dom.overGoalBar.style.width = Math.min(100, Math.round((g.have / Math.max(1, g.cost)) * 100)) + "%";
+    const btn = this.dom.btnOverBuy;
+    const ready = g.left <= 0;
+    btn.textContent = ready ? t("buy") : t("coinsLeft", { n: fmt(g.left) });
+    btn.disabled = !ready;
+    btn.classList.toggle("no", !ready);
+    this.dom.overGoalNote.textContent = `${fmt(g.have)} / ${fmt(g.cost)} ◈`;
+  }
+
+  renderHistory() {
+    const el = this.dom.overHistory;
+    if (!el) return;
+    const runs = store.profile().week.runs || [];
+    if (!runs.length) { el.textContent = ""; return; }
+    el.innerHTML = `<span class="hd">${t("weekly")}</span>` +
+      runs.map((r, i) => `<b>${i + 1}) ${fmt(r.s)}</b>`).join(" · ");
   }
 
   /** Title chip: the cheapest next unlock and how far the coin bank is from it. */
@@ -384,7 +431,7 @@ class Game {
     clearTimeout(this._ctrlT);
   }
 
-  spawnTutorialCoins(lane, z, n) {
+  spawnCoinLine(lane, z, n) {
     for (let i = 0; i < n; i++) {
       const cz = z + i * 92;
       this.coins.push({ lane, z: cz, pz: cz, taken: false, seed: 1 + i });
@@ -412,10 +459,10 @@ class Game {
       const gate = this.mkObs("gate1", other, 1050 - SPAWN_Z);
       gate.tut = true;
       this.obstacles.push(gate);
-      this.spawnTutorialCoins(this.player.lane, 760, 4);
+      this.spawnCoinLine(this.player.lane, 760, 4);
       this.showTutCard("⇄", t(touch ? "tutMove" : "tutMoveDesk"));
     } else if (i === 1) {
-      this.spawnTutorialCoins(this.player.lane, 620, 5);
+      this.spawnCoinLine(this.player.lane, 620, 5);
       tut.coins = 0;
       tut.coinsNeed = 5;
       this.showTutCard("◈", t(touch ? "tutCoin" : "tutCoinDesk"));
@@ -534,6 +581,8 @@ class Game {
     this.dom.titleCoins.textContent = fmt(store.profile().coins);
     this.dom.hudBest.textContent = fmt(store.profile().best);
     this.renderGoal();
+    this.dom.titleDaily.textContent = fmt(store.profile().daily.best);
+    this.dom.titleStreak.textContent = String(store.profile().streak.days || 0);
     this.syncTutorialToggle();
     this.syncStaticLabels();
     document.querySelectorAll("#langSeg button").forEach((b) => b.classList.toggle("on", b.dataset.lang === getLang()));
@@ -571,6 +620,8 @@ class Game {
     this.player.shield = upg.shield || 0;
     this.magnetBonus = 1.5 * (upg.magnet || 0);
     this.chargeRate = 1 + 0.12 * (upg.over || 0);
+    this.dashCdMul = 1 - 0.06 * (upg.dash || 0);
+    this.startGauge = Math.min(100, 12 * (upg.turbo || 0));
 
     this.obstacles.length = 0;
     this.coins.length = 0;
@@ -589,10 +640,13 @@ class Game {
     this.combo = 0;
     this.mult = 1;
     this.comboT = 0;
-    this.gauge = 0;
+    this.gauge = this.startGauge || 0;
     this.overdriveActive = false;
     this.overdriveT = 0;
     this.readyT = 0;
+    this.hyperActive = false;
+    this.hyperT = 0;
+    this.hyperNext = HYPER_EVERY;
     this.seedRng(this.fixedSeed != null ? this.fixedSeed : (Math.random() * 4294967296) >>> 0);
     this.spawnT = this.gr(0.65, 0.82);
     this.powerupT = this.gr(6, 9);
@@ -636,11 +690,12 @@ class Game {
     audio.sfx("crash");
     this.burst(this.px(this.player.lanePos, 0), this.base - this.laneW * 0.3, 46, "#ff5fa2", 1.4);
 
-    this.isNewBest = store.setBest(this.score, this.mult);
+    const earned = Math.max(0, this.coinsRun - this.coinsBanked);
+    // best / daily / streak / weekly top-5 / run count in one recorded run
+    this.isNewBest = store.recordRun(this.score, earned, this.mult);
     // only bank what has not been banked yet (a revive keeps earlier coins)
-    store.addCoins(Math.max(0, this.coinsRun - this.coinsBanked));
+    store.addCoins(earned);
     this.coinsBanked = this.coinsRun;
-    store.bumpRuns();
     this.runsSinceAd += 1;
     this.save = store.profile();
 
@@ -660,6 +715,8 @@ class Game {
     this.dom.hudScore.textContent = fmt(this.score);
     this.dom.hudBest.textContent = fmt(this.save.best);
 
+    this.renderOverGoal();
+    this.renderHistory();
     this.refreshAdButtons();
     if (this.isNewBest) cg.happytime();
 
@@ -1030,7 +1087,7 @@ class Game {
     const p = this.player;
     if (this.gauge >= 100 && !this.overdriveActive) { this.startOverdrive(); return; }
     if (p.dashCd > 0 || this.overdriveActive) return;
-    p.dashCd = DASH_CD;
+    p.dashCd = DASH_CD * (this.dashCdMul || 1);
     p.phaseT = PHASE_TIME;
     p.sq = 1.7;
     if (this.tutorial && this.tutorial.step === 2) {
@@ -1061,6 +1118,28 @@ class Game {
     this.addChargeFx(30);
   }
 
+  scoreX() { return (this.overdriveActive ? 2 : 1) * (this.hyperActive ? 2 : 1); }
+
+  startHyper() {
+    this.hyperActive = true;
+    this.hyperT = HYPER_TIME;
+    this.hyperNext += HYPER_EVERY;
+    this.banner = { text: t("hyper"), sub: t("hyperSub"), life: 2.2, max: 2.2, color: "#ffd479" };
+    audio.setHyper(true);
+    audio.sfx("overdrive");
+    this.addShake(8);
+    for (let lane = 0; lane < 3; lane++) this.spawnCoinLine(lane, 720, 5);
+  }
+
+  endHyper() {
+    if (!this.hyperActive) return;
+    this.hyperActive = false;
+    this.hyperT = 0;
+    audio.setHyper(false);
+    audio.sfx("feverBreak");
+    this.slowmo = 0.4;
+  }
+
   /* ---------------- world spawning ---------------- */
   /* Every wave is validated before it enters the field:
      - it must leave at least one lane the player can actually stand in,
@@ -1069,8 +1148,10 @@ class Game {
      - a fully shut wave is only allowed when the phase dash is off cooldown
        early enough to punch through,
      - the opening two waves never block the lane the player starts in. */
+  /** 15 s sector rhythm + a coarser 30 s difficulty tier. */
   spawnGap() {
-    const base = Math.max(0.50, 1.18 - (this.sector - 1) * 0.115);
+    const tier = 1 + Math.floor(this.time / 30);
+    const base = Math.max(0.44, 1.16 - (this.sector - 1) * 0.085 - (tier - 1) * 0.035);
     return base * this.gr(0.94, 1.06);
   }
 
@@ -1307,6 +1388,9 @@ class Game {
       }
     }
 
+    /* hyper circuit keeps a second coin line running */
+    if (this.hyperActive) this.spawnCoinLine((coinLane + 1) % 3, SPAWN_Z + coinLead + 40, 3);
+
     /* powerup */
     this.powerupT -= 1;
     if (this.powerupT <= 0) {
@@ -1389,8 +1473,15 @@ class Game {
       audio.setSector(this.sector);
       audio.sfx("sector");
       this.banner = { text: t("newSector") + " " + this.sector, sub: this.theme.name, life: 1.7, max: 1.7, color: this.theme.edge };
-      this.addScore(120 * this.sector * (this.overdriveActive ? 2 : 1), null, null);
+      this.addScore(120 * this.sector * this.scoreX(), null, null);
       this.addShake(6);
+    }
+
+    // 3-minute hyper circuit: coin rush, faster music, double score
+    if (!this.hyperActive && this.time >= this.hyperNext) this.startHyper();
+    if (this.hyperActive) {
+      this.hyperT -= dt;
+      if (this.hyperT <= 0) this.endHyper();
     }
 
     const targetSpeed = Math.min(SPEED_CAP, BASE_SPEED + (this.sector - 1) * SPEED_PER_SECTOR + (this.sectorT / SECTOR_TIME) * 55);
@@ -1398,7 +1489,7 @@ class Game {
     this.distance += this.speed * dt;
 
     // score by distance
-    this.addScore(dt * (16 + this.sector * 3) * (this.overdriveActive ? 2 : 1), null, null, true);
+    this.addScore(dt * (16 + this.sector * 3) * this.scoreX(), null, null, true);
 
     // combo decay
     if (this.comboT > 0) {
@@ -1565,7 +1656,7 @@ class Game {
     this.combo += 1;
     this.mult = Math.min(8, 1 + Math.floor(this.combo / 3));
     this.comboT = 3.2;
-    const gained = Math.round(12 * this.mult * (this.overdriveActive ? 2 : 1));
+    const gained = Math.round(12 * this.mult * this.scoreX());
     this.addText(this.px(p.lanePos, 0) + rand(-14, 14), this.base - this.laneW * 1.06, t("nearMiss"), this.theme.edge, 14);
     this.addScore(gained, this.px(p.lanePos, 0) + rand(-24, 24), this.base - this.laneW * 0.62, false, "+" + gained);
     this.gauge = clamp(this.gauge + 4.5 * this.chargeRate, 0, 100);
@@ -1580,7 +1671,7 @@ class Game {
     this.combo += 1;
     this.mult = Math.min(8, 1 + Math.floor(this.combo / 3));
     this.comboT = 3.2;
-    const gained = Math.round(10 * this.mult * (this.overdriveActive ? 2 : 1));
+    const gained = Math.round(10 * this.mult * this.scoreX());
     const now = this.time;
     if (!this._coinTextAt || now - this._coinTextAt > 0.16) {
       this._coinTextAt = now;
@@ -1728,6 +1819,7 @@ class Game {
     const buffs = [];
     if (this.player.shield > 0) buffs.push(`<div class="buff shield"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z"/></svg>×${this.player.shield}</div>`);
     if (this.player.magnetT > 0) buffs.push(`<div class="buff magnet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/></svg>${this.player.magnetT.toFixed(1)}s</div>`);
+    if (this.hyperActive) buffs.push(`<div class="buff od"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>${t("hyper")} ${this.hyperT.toFixed(1)}s</div>`);
     if (this.overdriveActive) buffs.push(`<div class="buff od"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>${this.overdriveT.toFixed(1)}s</div>`);
     const html = buffs.join("");
     if (force || this.dom.hudBuffs.innerHTML !== html) this.dom.hudBuffs.innerHTML = html;
@@ -2032,6 +2124,18 @@ class Game {
       g.addColorStop(0.65, `rgba(255,95,162,${pulse * 0.5})`);
       g.addColorStop(1, "rgba(111,242,255,0)");
       ctx.fillStyle = g;
+      ctx.fillRect(0, 0, this.W, this.H);
+      ctx.restore();
+    }
+
+    if (this.hyperActive) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const pulse = 0.05 + Math.sin(this.time * 9) * 0.02;
+      const hg = ctx.createRadialGradient(this.cx, this.H * 0.55, 10, this.cx, this.H * 0.55, this.W * 0.85);
+      hg.addColorStop(0, `rgba(255,212,121,${pulse})`);
+      hg.addColorStop(1, "rgba(255,212,121,0)");
+      ctx.fillStyle = hg;
       ctx.fillRect(0, 0, this.W, this.H);
       ctx.restore();
     }
@@ -2829,7 +2933,7 @@ class Game {
   }
 
   drawSpeedLines(theme) {
-    const base = this.overdriveActive ? 1 : clamp((this.speed - 700) / 900, 0, 1) * 0.7;
+    const base = this.overdriveActive || this.hyperActive ? 1 : clamp((this.speed - 700) / 900, 0, 1) * 0.7;
     if (base <= 0.02) return;
     const ctx = this.ctx;
     ctx.save();

@@ -102,6 +102,8 @@
         <div class="stat-chips">
           <div class="chip"><span data-i18n="best">Best</span><b id="titleBest">0</b></div>
           <div class="chip gold"><span data-i18n="coins">Coins</span><b id="titleCoins">0</b></div>
+          <div class="chip"><span data-i18n="dailyBest">Today</span><b id="titleDaily">0</b></div>
+          <div class="chip"><span data-i18n="streak">Streak</span><b id="titleStreak">0</b></div>
         </div>
 
         <div class="goal" id="titleGoal" hidden>
@@ -188,6 +190,17 @@
         <div class="res gold"><span data-i18n="coinsEarned">Coins earned</span><b id="overCoins">0</b></div>
         <div class="res"><span data-i18n="distance">Distance</span><b id="overDist">0</b></div>
       </div>
+
+      <div class="goal goal-over" id="overGoal">
+        <div class="goal-top"><span data-i18n="nextGoal">Next unlock</span><b id="overGoalName"></b></div>
+        <div class="goal-bar"><i id="overGoalBar"></i></div>
+        <div class="goal-row">
+          <span class="goal-note" id="overGoalNote"></span>
+          <button class="buy" id="btnOverBuy" type="button"></button>
+        </div>
+      </div>
+
+      <div class="history" id="overHistory"></div>
 
       <div class="adzone" id="adzone">
         <button class="btn btn-ad" id="btnRevive" type="button"><span class="ico" aria-hidden="true">▶</span><span id="reviveLabel" data-i18n="reviveLabel">Revive</span></button>
