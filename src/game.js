@@ -5,7 +5,7 @@
 
 import { cg } from "./sdk.js";
 import { audio } from "./audio.js";
-import { t, setLang, getLang, fmt } from "./i18n.js";
+import { t, setLang, getLang, fmt, applyStatic, localeToLang } from "./i18n.js";
 import { SHIPS, shipById, UPGRADES, upgradeById, themeForSector } from "./ships.js";
 import * as store from "./store.js";
 
@@ -21,11 +21,34 @@ const PHASE_TIME = 0.3;
 const OVERDRIVE_TIME = 6.5;
 const MAX_PARTICLES = 420;
 const MIDGAME_EVERY = 2;
+const MUSIC_RUN = 0.9;     // music bus level during a run
+const MUSIC_TITLE = 0.34;  // quieter loop behind the title/menus
+const HYPER_EVERY = 180;   // a bonus section every 3 minutes
+const HYPER_TIME = 15;
+
+/* Fixed simulation step: physics, spawns and scoring advance at 60 Hz no matter
+   what the display refresh rate is. The renderer interpolates between steps. */
+const STEP = 1 / 60;
+const MAX_STEPS = 8;      // ~7.5 fps floor; below that time is dropped, not stretched
+const FRAME_CLAMP = 0.25; // a tab that was hidden must not fast-forward the run
+const SHAKE_TIME = 0.1;   // screen shake never outlives 100 ms
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, k) => a + (b - a) * k;
-const rand = (a, b) => a + Math.random() * (b - a);
+const rand = (a, b) => a + Math.random() * (b - a); // visual only (particles, fx)
 const pick = (arr) => arr[(Math.random() * arr.length) | 0];
+
+/* Seeded PRNG used for every gameplay decision so a run is reproducible
+   frame-rate to frame-rate (and for automated checks). */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let x = Math.imul(a ^ (a >>> 15), 1 | a);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function rgba(hex, a) {
   const n = parseInt(hex.slice(1), 16);
@@ -46,9 +69,17 @@ class Game {
     this.time = 0;
     this.last = 0;
     this.acc = 0;
+    this.alpha = 0;       // render interpolation factor between fixed steps
+    this.stepCount = 0;   // fixed steps run in the current run
+    this.tutorial = null; // onboarding script (first run only)
+    this.tutorialEnabled = true;
+    this.stepHook = null; // test seam: called with the step index before each step
+    this.fixedSeed = null; // tests pin this for a reproducible run
+    this.rng = mulberry32(0x9e3779b9);
     this.dpr = 1;
     this.W = 1; this.H = 1;
     this.shake = 0;
+    this.shakeT = 0;
     this.hitstop = 0;
     this.flashT = 0;
     this.timeScale = 1;
@@ -113,17 +144,79 @@ class Game {
     };
   }
 
+  /* ---------------- deterministic gameplay rng ----------------
+     Only spawn/pattern decisions use this stream: draw code keeps Math.random,
+     so a 144 Hz frame can never shift the sequence a 60 Hz frame produced. */
+  seedRng(seed) {
+    this.rngSeed = seed >>> 0;
+    this.rng = mulberry32(this.rngSeed);
+  }
+
+  addShake(n) {
+    if (this.motionOff) { this.shake = 0; this.shakeT = 0; return; }
+    this.shake = Math.max(this.shake, n);
+    this.shakeT = SHAKE_TIME;
+  }
+
+  gr(a, b) { return a + this.rng() * (b - a); }
+  gpick(arr) { return arr[(this.rng() * arr.length) | 0]; }
+  /** Automated checks pin the seed; live play gets a fresh one per run. */
+  setSeed(seed) { this.fixedSeed = seed >>> 0; }
+
   /* ---------------- boot ---------------- */
+
+  /* CrazyGames device class / locale. Falls back to the stored choice or the
+     browser language when the SDK is slow, then adopts the SDK answer. */
+  applyPlatformPrefs() {
+    const sys = cg.system || {};
+    const dt = sys.deviceType;
+    if (dt) this.app.classList.toggle("is-touch", dt === "mobile" || dt === "tablet");
+    const lang = localeToLang(sys.locale);
+    if (lang && !store.profile().langManual) {
+      if (lang !== getLang()) {
+        setLang(lang);
+        store.setLangPref(lang);
+        this.save = store.profile();
+        if (this.dom && this.dom.soundLabel) this.syncStaticLabels();
+        if (this.state === "hangar") this.buildHangar();
+      }
+    }
+  }
+
+  bootFailed() {
+    if (this.state !== "boot") return;
+    const btn = this.dom && this.dom.btnBootRetry;
+    if (btn) btn.hidden = false;
+    const hint = document.querySelector('.overlay[data-overlay="boot"] .hint');
+    if (hint) hint.textContent = t("bootSlow");
+  }
+
   async boot() {
+    applyStatic(document);
     setLang(this.save.lang);
     audio.setMuted(!this.save.sound);
-    this.syncSoundUi();
+    audio.setVolume(this.save.volume);
+    this.motionOff = !!this.save.reduceMotion;
+    this.app.classList.toggle("reduce-motion", this.motionOff);
+    this.applySettings();
 
-    const isTouch = window.matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
-    this.app.classList.toggle("is-touch", !!isTouch);
+    // Device class: SDK answer wins once it arrives, this is the instant guess.
+    const coarse = window.matchMedia("(pointer: coarse)").matches;
+    this.app.classList.toggle("is-touch", !!coarse);
 
-    const slow = new Promise((r) => setTimeout(r, 2600));
-    await Promise.race([cg.init(), slow]);
+    // Never hold the title hostage to the SDK handshake (reviewers see <1.5s).
+    this._bootRetryT = setTimeout(() => this.bootFailed(), 4500);
+    window.addEventListener("error", () => this.bootFailed());
+
+    cg.loadingStart();
+    const handshake = cg.init()
+      .then((ok) => {
+        if (ok) this.applyPlatformPrefs();
+        return ok;
+      })
+      .catch(() => false);
+    await Promise.race([handshake, sleep(900)]);
+
     // CrazyGames platform mute must silence the game too.
     this.platformMuted = cg.isMuted();
     audio.setMuted(this.platformMuted || !store.profile().sound);
@@ -131,24 +224,27 @@ class Game {
       this.platformMuted = !!m;
       audio.setMuted(this.platformMuted || !store.profile().sound);
     });
-    cg.loadingStart();
 
-    // Let the SDK register the loading state, then open the title.
-    await new Promise((r) => setTimeout(r, 380));
     cg.loadingStop();
+    clearTimeout(this._bootRetryT);
     this.showTitle();
   }
 
   cacheDom() {
     const ids = [
-      "hudScore", "hudBest", "hudSector", "hudCombo", "hudCoins", "hudBuffs", "hudGauge", "hudGaugePct",
+      "hudScore", "hudBest", "hudSector", "hudCombo", "hudComboN", "hudCoins", "hudBuffs", "hudGauge", "hudGaugePct",
       "hudGaugeWrap", "btnSound", "btnSound2", "soundLabel", "btnPause", "btnDash",
       "titleBest", "titleCoins", "btnPlay", "btnHangar", "btnHow", "legend", "langSeg",
       "pauseScore", "pauseSector", "pauseCoins", "btnResume", "btnQuit", "btnPauseSound",
       "overVerdict", "overSub", "overScore", "overBest", "overSector", "overCombo", "overCoins",
       "overDist", "adzone", "btnRevive", "reviveLabel", "btnDouble", "doubleLabel", "adnote",
       "btnRetry", "btnOverHangar", "btnHome", "hangarCoins", "shipGrid", "upgList",
-      "btnHangarPlay", "btnHangarBack", "toast", "hintbar",
+      "btnHangarPlay", "btnHangarBack", "toast", "hintbar", "btnHowBack", "btnBootRetry",
+      "btnSkip", "btnTut", "tutCard", "tutText", "tutIco", "ctrlHint",
+      "titleGoal", "titleGoalName", "titleGoalBar", "titleGoalNote",
+      "titleDaily", "titleStreak", "overGoal", "overGoalName", "overGoalBar",
+      "overGoalNote", "btnOverBuy", "overHistory", "btnSettings", "btnPauseSettings",
+      "setVolume", "setVolumeVal", "setMute", "setMotion", "btnSetBack",
     ];
     this.dom = {};
     for (const id of ids) this.dom[id] = $(id);
@@ -160,11 +256,8 @@ class Game {
     const click = (id, fn) => this.dom[id] && this.dom[id].addEventListener("click", (e) => { e.preventDefault(); fn(e); });
     click("btnPlay", () => this.startRun());
     click("btnHangar", () => this.openHangar());
-    click("btnHow", () => {
-      const lg = this.dom.legend;
-      lg.hidden = !lg.hidden;
-      audio.sfx("ui");
-    });
+    click("btnHow", () => this.openControls());
+    click("btnHowBack", () => this.closeControls());
     click("btnResume", () => this.resume());
     click("btnQuit", () => this.quitToTitle());
     click("btnPause", () => (this.state === "play" ? this.pause() : this.resume()));
@@ -179,6 +272,36 @@ class Game {
     click("btnSound2", () => this.toggleSound());
     click("btnPauseSound", () => this.toggleSound());
     click("btnDash", (e) => { e.stopPropagation(); this.dash(); });
+    click("btnBootRetry", () => location.reload());
+    click("btnSkip", () => this.endTutorial(false));
+    click("btnTut", () => this.toggleTutorial());
+    click("btnOverBuy", () => this.buyNextGoal());
+    click("btnSettings", () => this.openSettings());
+    click("btnPauseSettings", () => this.openSettings());
+    click("btnSetBack", () => this.closeSettings());
+    click("setMute", () => { this.toggleSound(); this.applySettings(); });
+    click("setMotion", () => {
+      store.setReduceMotion(!store.profile().reduceMotion);
+      this.applySettings();
+      audio.sfx("ui");
+    });
+    if (this.dom.setVolume) {
+      this.dom.setVolume.addEventListener("input", (e) => {
+        store.setVolumePref(Number(e.target.value) / 100);
+        audio.setVolume(store.profile().volume);
+        this.syncVolumeUi();
+      });
+    }
+
+    /* The whole result screen is a retry button (buttons keep their own jobs). */
+    this.panels.filter((p) => p.dataset.overlay === "over").forEach((p) => {
+      p.addEventListener("click", (e) => {
+        if (this.state !== "over") return;
+        if (e.target.closest("button, .adzone")) return;
+        if (performance.now() - (this.overShownAt || 0) < 350) return;
+        this.retry();
+      });
+    });
 
     this.dom.langSeg.querySelectorAll("button").forEach((b) => {
       b.addEventListener("click", () => this.changeLang(b.dataset.lang));
@@ -186,8 +309,288 @@ class Game {
 
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && this.state === "play") this.pause();
+      else if (!document.hidden && this.state === "play") this.requestWakeLock();
     });
     window.addEventListener("blur", () => { if (this.state === "play") this.pause(); });
+  }
+
+  /* ---------------- settings panel ---------------- */
+  openSettings() {
+    if (this.state === "play" || this.state === "boot") return;
+    this.returnPanel = this.state === "settings" ? this.returnPanel : this.state;
+    this.state = "settings";
+    this.app.dataset.panel = "settings";
+    for (const p of this.panels) p.classList.toggle("show", p.dataset.overlay === "settings");
+    this.applySettings();
+    audio.sfx("ui");
+  }
+
+  closeSettings() {
+    const back = this.returnPanel || "title";
+    audio.sfx("ui");
+    if (back === "hangar") return this.openHangar();
+    if (back === "pause") { this.setPanel("pause"); return; }
+    this.showTitle();
+  }
+
+  /* Volume slider, mute and reduced-motion state live in one place. */
+  applySettings() {
+    const prof = store.profile();
+    audio.setVolume(prof.volume);
+    audio.setMuted(this.platformMuted || !prof.sound);
+    this.motionOff = !!prof.reduceMotion;
+    this.app.classList.toggle("reduce-motion", this.motionOff);
+    this.syncVolumeUi();
+    this.syncMotionUi();
+    this.syncSoundUi();
+  }
+
+  syncVolumeUi() {
+    const prof = store.profile();
+    if (this.dom.setVolume) this.dom.setVolume.value = String(Math.round(prof.volume * 100));
+    if (this.dom.setVolumeVal) this.dom.setVolumeVal.textContent = Math.round(prof.volume * 100) + "%";
+  }
+
+  syncMotionUi() {
+    const on = !!store.profile().reduceMotion;
+    const btn = this.dom.setMotion;
+    if (btn) {
+      btn.textContent = on ? t("on") : t("off");
+      btn.classList.toggle("on", on);
+    }
+  }
+
+  syncMuteUi() {
+    const on = !!store.profile().sound;
+    const btn = this.dom.setMute;
+    if (btn) {
+      btn.textContent = on ? t("on") : t("off");
+      btn.classList.toggle("on", on);
+    }
+  }
+
+  /* ---------------- controls panel ---------------- */
+  openControls() {
+    if (this.state === "play" || this.state === "boot") return;
+    this.returnPanel = this.state === "controls" ? this.returnPanel : this.state;
+    this.state = "controls";
+    this.app.dataset.panel = "controls";
+    for (const p of this.panels) p.classList.toggle("show", p.dataset.overlay === "controls");
+    audio.sfx("ui");
+  }
+
+  closeControls() {
+    const back = this.returnPanel || "title";
+    audio.sfx("ui");
+    if (back === "hangar") { this.openHangar(); return; }
+    this.showTitle();
+  }
+
+  /* ---------------- next unlock goal ---------------- */
+  nextGoal() {
+    const prof = store.profile();
+    const options = [];
+    for (const up of UPGRADES) {
+      const lvl = prof.upg[up.id] || 0;
+      if (lvl < up.max) {
+        options.push({ kind: "upg", id: up.id, level: lvl + 1,
+                       label: `${t(up.nameKey)} · ${t("level")} ${lvl + 1}`, cost: up.cost(lvl) });
+      }
+    }
+    for (const ship of SHIPS) {
+      if (!prof.owned.includes(ship.id)) options.push({ kind: "ship", id: ship.id, label: ship.name, cost: ship.price });
+    }
+    if (!options.length) return null;
+    options.sort((a, b) => a.cost - b.cost);
+    const next = options[0];
+    return { ...next, have: prof.coins, left: Math.max(0, next.cost - prof.coins) };
+  }
+
+  /** One tap from the result screen to the next permanent unlock. */
+  buyNextGoal() {
+    const g = this.nextGoal();
+    if (!g || g.left > 0) return;
+    if (!store.spendCoins(g.cost)) return;
+    if (g.kind === "upg") store.setUpgrade(g.id, g.level);
+    else { store.unlockShip(g.id); store.setShip(g.id); }
+    this.save = store.profile();
+    audio.sfx("buy");
+    this.toast(t("upgradeBought") + " · " + g.label, "good");
+    this.renderOverGoal();
+    this.renderGoal();
+  }
+
+  renderOverGoal() {
+    const box = this.dom.overGoal;
+    if (!box) return;
+    const g = this.nextGoal();
+    if (!g) { box.style.display = "none"; return; }
+    box.style.display = "";
+    this.dom.overGoalName.textContent = `${g.label} · ◈ ${fmt(g.cost)}`;
+    this.dom.overGoalBar.style.width = Math.min(100, Math.round((g.have / Math.max(1, g.cost)) * 100)) + "%";
+    const btn = this.dom.btnOverBuy;
+    const ready = g.left <= 0;
+    btn.textContent = ready ? t("buy") : t("coinsLeft", { n: fmt(g.left) });
+    btn.disabled = !ready;
+    btn.classList.toggle("no", !ready);
+    this.dom.overGoalNote.textContent = `${fmt(g.have)} / ${fmt(g.cost)} ◈`;
+  }
+
+  renderHistory() {
+    const el = this.dom.overHistory;
+    if (!el) return;
+    const runs = store.profile().week.runs || [];
+    if (!runs.length) { el.textContent = ""; return; }
+    el.innerHTML = `<span class="hd">${t("weeklyBest")}</span>` +
+      runs.map((r, i) => `<b>${i + 1}) ${fmt(r.s)}</b>`).join(" · ");
+  }
+
+  /** Title chip: the cheapest next unlock and how far the coin bank is from it. */
+  renderGoal() {
+    const box = this.dom.titleGoal;
+    if (!box) return;
+    const g = this.nextGoal();
+    if (!g) {
+      box.hidden = false;
+      this.dom.titleGoalName.textContent = t("allMaxed");
+      this.dom.titleGoalBar.style.width = "100%";
+      this.dom.titleGoalNote.textContent = "";
+      return;
+    }
+    box.hidden = false;
+    this.dom.titleGoalName.textContent = `${g.label} · ◈ ${fmt(g.cost)}`;
+    this.dom.titleGoalBar.style.width = Math.min(100, Math.round((g.have / Math.max(1, g.cost)) * 100)) + "%";
+    this.dom.titleGoalNote.textContent = g.left > 0 ? t("coinsLeft", { n: fmt(g.left) }) : t("goalReady");
+  }
+
+  /* ---------------- onboarding ---------------- */
+  shouldTutorial() {
+    return this.tutorialEnabled !== false && !store.profile().tutDone;
+  }
+
+  syncTutorialToggle() {
+    const btn = this.dom.btnTut;
+    if (!btn) return;
+    const on = !store.profile().tutDone;
+    btn.textContent = `${t("ctlTutorial")}: ${on ? t("on") : t("off")}`;
+    btn.classList.toggle("on", on);
+  }
+
+  toggleTutorial() {
+    const on = !!store.profile().tutDone; // currently off -> turn on
+    store.setTutorialPref(on);
+    this.syncTutorialToggle();
+    audio.sfx("ui");
+    this.toast(`${t("ctlTutorial")}: ${on ? t("on") : t("off")}`, "good");
+  }
+
+  showTutCard(icon, text) {
+    if (!this.dom.tutCard) return;
+    this.dom.tutIco.textContent = icon;
+    this.dom.tutText.textContent = text;
+    this.dom.tutCard.classList.add("on");
+    // the card says the same thing: never print the control panel behind it
+    this.hideCtrlHint();
+  }
+
+  hideTutCard() {
+    if (this.dom.tutCard) this.dom.tutCard.classList.remove("on");
+  }
+
+  showCtrlHint(seconds) {
+    const el = this.dom.ctrlHint;
+    if (!el) return;
+    this.hideHint();   // one control message at a time
+    el.classList.add("on");
+    clearTimeout(this._ctrlT);
+    if (seconds) this._ctrlT = setTimeout(() => el.classList.remove("on"), seconds * 1000);
+  }
+
+  hideCtrlHint() {
+    if (this.dom.ctrlHint) this.dom.ctrlHint.classList.remove("on");
+    clearTimeout(this._ctrlT);
+  }
+
+  spawnCoinLine(lane, z, n) {
+    for (let i = 0; i < n; i++) {
+      const cz = z + i * 92;
+      this.coins.push({ lane, z: cz, pz: cz, taken: false, seed: 1 + i });
+    }
+  }
+
+  startTutorial() {
+    this.app.classList.add("tutoring");
+    this.tutorial = { step: -1, stepT: 0, coins: 0, coinsNeed: 0, lane0: this.player.lane, barrier: null, dashUsed: false };
+    this.player.invulnT = 0.3;
+    this.hideCtrlHint();   // the tutorial card carries the same words
+    this.setTutorialStep(0);
+  }
+
+  setTutorialStep(i) {
+    const tut = this.tutorial;
+    if (!tut) return;
+    tut.step = i;
+    tut.stepT = 0;
+    const touch = this.app.classList.contains("is-touch");
+    if (i === 0) {
+      /* one harmless gate in a neighbouring lane + coins in the player's lane:
+         what to dodge and what to grab, shown with real objects */
+      const other = this.player.lane === 0 ? 2 : 0;
+      const gate = this.mkObs("gate1", other, 1050 - SPAWN_Z);
+      gate.tut = true;
+      this.obstacles.push(gate);
+      this.spawnCoinLine(this.player.lane, 760, 4);
+      this.showTutCard("⇄", t(touch ? "tutMove" : "tutMoveDesk"));
+    } else if (i === 1) {
+      this.spawnCoinLine(this.player.lane, 620, 5);
+      tut.coins = 0;
+      tut.coinsNeed = 5;
+      this.showTutCard("◈", t(touch ? "tutCoin" : "tutCoinDesk"));
+    } else if (i === 2) {
+      const barrier = this.mkObs("barrier", this.player.lane, 1100 - SPAWN_Z);
+      barrier.tut = true;
+      tut.barrier = barrier;
+      this.obstacles.push(barrier);
+      this.showTutCard("⚡", t(touch ? "tutDash" : "tutDashDesk"));
+    } else {
+      this.endTutorial(true);
+    }
+  }
+
+  updateTutorial(dt) {
+    const tut = this.tutorial;
+    if (!tut) return;
+    tut.stepT += dt;
+    this.player.invulnT = Math.max(this.player.invulnT, 0.25); // can't die while learning
+    if (tut.step === 0 && (this.player.lane !== tut.lane0 || tut.stepT >= 4.5)) this.setTutorialStep(1);
+    else if (tut.step === 1 && (tut.coins >= tut.coinsNeed || tut.stepT >= 4.5)) this.setTutorialStep(2);
+    else if (tut.step === 2 && (tut.dashUsed || tut.stepT >= 5)) this.setTutorialStep(3);
+  }
+
+  endTutorial(completed) {
+    if (!this.tutorial) return;
+    this.tutorial = null;
+    this.app.classList.remove("tutoring");
+    this.hideTutCard();
+    this.obstacles = this.obstacles.filter((o) => !o.tut);
+    this.coins = this.coins.filter((c) => c.z > -40);
+    this.player.invulnT = Math.max(this.player.invulnT, 1.0);
+    this.spawnT = 1.1;
+    this.lastSpawnAt = null;
+    this.prevFree = [0, 1, 2];
+    this.prevLastDz = 0;
+    this.patternCount = 0;
+    if (completed) {
+      store.markTutorialDone();
+      this.showTutCard("✓", t("tutDone"));
+      // let the "complete" card finish before the control panel replaces it
+      setTimeout(() => { this.hideTutCard(); this.showCtrlHint(2.5); }, 900);
+      audio.sfx("buy");
+    } else {
+      store.markTutorialDone();
+      this.showCtrlHint(2.5);
+      audio.sfx("ui");
+    }
   }
 
   changeLang(lang) {
@@ -196,6 +599,7 @@ class Game {
     this.save = store.profile();
     audio.sfx("ui");
     this.syncStaticLabels();
+    this.applySettings();
     if (this.state === "hangar") this.buildHangar();
     this.refreshAdButtons();
   }
@@ -210,6 +614,7 @@ class Game {
   }
 
   syncSoundUi() {
+    this.syncMuteUi();
     const on = store.profile().sound;
     const label = on ? t("soundOn") : t("soundOff");
     if (this.dom.soundLabel) this.dom.soundLabel.textContent = label;
@@ -220,6 +625,19 @@ class Game {
     const w2 = document.querySelector("#icoSound .wave2");
     if (w1 && w2) { w1.style.opacity = on ? 1 : 0.15; w2.style.opacity = on ? 1 : 0.15; }
     document.querySelectorAll("#langSeg button").forEach((b) => b.classList.toggle("on", b.dataset.lang === getLang()));
+  }
+
+  /* ---------------- screen wake lock ---------------- */
+  async requestWakeLock() {
+    try {
+      if (!("wakeLock" in navigator) || this._wake) return;
+      this._wake = await navigator.wakeLock.request("screen");
+      this._wake.addEventListener("release", () => { this._wake = null; });
+    } catch (e) { this._wake = null; /* unsupported or denied: keep playing */ }
+  }
+
+  releaseWakeLock() {
+    try { if (this._wake) { this._wake.release(); this._wake = null; } } catch (e) {}
   }
 
   syncStaticLabels() {
@@ -244,13 +662,25 @@ class Game {
     this.dom.titleBest.textContent = fmt(store.profile().best);
     this.dom.titleCoins.textContent = fmt(store.profile().coins);
     this.dom.hudBest.textContent = fmt(store.profile().best);
+    this.renderGoal();
+    this.dom.titleDaily.textContent = fmt(store.profile().daily.best);
+    this.dom.titleStreak.textContent = String(store.profile().streak.days || 0);
+    this.syncTutorialToggle();
     this.syncStaticLabels();
     document.querySelectorAll("#langSeg button").forEach((b) => b.classList.toggle("on", b.dataset.lang === getLang()));
     this.stopWorldAudio();
+    this.startMenuMusic();
   }
 
   stopWorldAudio() {
     audio.stopMusic();
+  }
+
+  /** Quiet loop behind the title/menus once the player has made a gesture. */
+  startMenuMusic() {
+    if (!audio.ready) return;            // no gesture yet: audio stays untouched
+    if (audio.musicOn) { audio.setMusicLevel(MUSIC_TITLE); return; }
+    audio.startMusic(MUSIC_TITLE);
   }
 
   /* ---------------- run lifecycle ---------------- */
@@ -259,16 +689,29 @@ class Game {
     this.resetRun();
     this.setPanel("play");
     cg.gameplayStart();
-    audio.startMusic();
-    this.showHint();
+    audio.startMusic(MUSIC_RUN);
+    this.hideHint();
+    this.showCtrlHint(2.5);
+    if (this.shouldTutorial()) this.startTutorial();
+    this.requestWakeLock();
   }
 
   resetRun() {
+    // A run owns its own timeline: nothing from the title screen or a past run
+    // may leak into physics, spawn pacing or the fixed-step counter.
+    this.time = 0;
+    this.acc = 0;
+    this.alpha = 0;
+    this.pDist = 0;
+    this.rDist = 0;
+    this._coinTextAt = 0;
     this.player = this.freshPlayer();
     const upg = store.profile().upg;
     this.player.shield = upg.shield || 0;
     this.magnetBonus = 1.5 * (upg.magnet || 0);
     this.chargeRate = 1 + 0.12 * (upg.over || 0);
+    this.dashCdMul = 1 - 0.06 * (upg.dash || 0);
+    this.startGauge = Math.min(100, 12 * (upg.turbo || 0));
 
     this.obstacles.length = 0;
     this.coins.length = 0;
@@ -287,22 +730,32 @@ class Game {
     this.combo = 0;
     this.mult = 1;
     this.comboT = 0;
-    this.gauge = 0;
+    this.gauge = this.startGauge || 0;
     this.overdriveActive = false;
     this.overdriveT = 0;
     this.readyT = 0;
-    this.spawnT = rand(0.65, 0.82);
-    this.powerupT = rand(6, 9);
+    this.hyperActive = false;
+    this.hyperT = 0;
+    this.hyperNext = HYPER_EVERY;
+    this.seedRng(this.fixedSeed != null ? this.fixedSeed : (Math.random() * 4294967296) >>> 0);
+    this.spawnT = this.gr(0.65, 0.82);
+    this.powerupT = this.gr(6, 9);
     this.patternCount = 0;
     this.prevFree = [0, 1, 2];
     this.prevLastDz = 0;
     this.lastSpawnAt = null;
     this.recentWaves = [];
+    this.tutorial = null;
+    this.app.classList.remove("tutoring");
+    this.hideTutCard();
+    this.hideCtrlHint();
     this.revived = false;
     this.doubled = false;
     this.coinsBanked = 0;
     this.hitstop = 0;
     this.shake = 0;
+    this.shakeT = 0;
+    this.stepCount = 0;
     this.timeScale = 1;
     this.slowmo = 0;
     this.tilt = 0;
@@ -316,9 +769,10 @@ class Game {
     this.hideHint();
     this.deathReason = reason || "gate";
     this.state = "over";
+    this.releaseWakeLock();
     cg.gameplayStop();
     this.stopWorldAudio();
-    this.shake = 26;
+    this.addShake(26);
     this.hitstop = 0;
     this.flashT = 0.38;
     this.app.classList.add("is-hit");
@@ -326,18 +780,20 @@ class Game {
     audio.sfx("crash");
     this.burst(this.px(this.player.lanePos, 0), this.base - this.laneW * 0.3, 46, "#ff5fa2", 1.4);
 
-    this.isNewBest = store.setBest(this.score, this.mult);
+    const earned = Math.max(0, this.coinsRun - this.coinsBanked);
+    // best / daily / streak / weekly top-5 / run count in one recorded run
+    this.isNewBest = store.recordRun(this.score, earned, this.mult);
     // only bank what has not been banked yet (a revive keeps earlier coins)
-    store.addCoins(Math.max(0, this.coinsRun - this.coinsBanked));
+    store.addCoins(earned);
     this.coinsBanked = this.coinsRun;
-    store.bumpRuns();
     this.runsSinceAd += 1;
     this.save = store.profile();
 
     this.dom.overVerdict.textContent = this.isNewBest ? t("newBest") : t("gameOver");
     this.dom.overVerdict.classList.toggle("newbest", !!this.isNewBest);
     const reasonKey = {
-      gate: "overGate", barrier: "overBarrier", beam: "overBeam", drone: "overDrone", revived: "overRevived",
+      gate: "overGate", barrier: "overBarrier", beam: "overBeam",
+      sweeper: "overSweeper", revived: "overRevived",
     }[this.deathReason] || "gameOver";
     this.dom.overSub.textContent = t(reasonKey);
     this.dom.overScore.textContent = fmt(this.score);
@@ -350,12 +806,28 @@ class Game {
     this.dom.hudScore.textContent = fmt(this.score);
     this.dom.hudBest.textContent = fmt(this.save.best);
 
+    this.renderOverGoal();
+    this.renderHistory();
     this.refreshAdButtons();
     if (this.isNewBest) cg.happytime();
 
+    this.hideTutCard();
+    this.hideCtrlHint();
+    this.app.classList.remove("tutoring");
     setTimeout(() => {
-      if (this.state === "over") this.setPanel("over");
-    }, 620);
+      if (this.state !== "over") return;
+      this.setPanel("over");
+      this.overShownAt = performance.now();
+      this.syncOverScroll();
+    }, 650);
+  }
+
+  /** The result footer covers scrolled stats only when they actually overflow. */
+  syncOverScroll() {
+    const panel = document.querySelector('.overlay[data-overlay="over"] .panel-over');
+    const body = panel && panel.querySelector(".over-body");
+    if (!panel || !body) return;
+    panel.classList.toggle("scrolled", body.scrollHeight > body.clientHeight + 1);
   }
 
   quitToTitle() {
@@ -367,11 +839,14 @@ class Game {
       this.coinsRun = 0;
       cg.gameplayStop();
     }
+    audio.duck(false);   // a pause must not leave the music bus silenced
     this.stopWorldAudio();
+    this.releaseWakeLock();
     this.showTitle();
   }
 
   retry() {
+    audio.sfx("retry");
     this.maybeMidgameAd().then(() => this.startRun());
   }
 
@@ -456,29 +931,38 @@ class Game {
     this.lastSpawnAt = null;
     this.setPanel("play");
     cg.gameplayStart();
-    audio.startMusic();
+    audio.startMusic(MUSIC_RUN);
     this.showHint();
+    this.requestWakeLock();
     this.toast(t("overRevived"), "good");
   }
 
   /* ---------------- pause ---------------- */
   pause() {
     if (this.state !== "play") return;
+    this.savedRun = true;
     this.state = "pause";
+    audio.sfx("pause");
     audio.duck(true);
     cg.gameplayStop();
     this.dom.pauseScore.textContent = fmt(this.score);
     this.dom.pauseSector.textContent = String(this.sector);
     this.dom.pauseCoins.textContent = fmt(this.coinsRun);
     this.hideHint();
+    this.releaseWakeLock();
     this.showPanelOnly("pause");
   }
 
   resume() {
-    if (this.state !== "pause") return;
+    if (this.state !== "pause") {
+      if (this.state === "settings" && this.savedRun) { this.setPanel("play"); this.requestWakeLock(); }
+      return;
+    }
+    audio.sfx("resume");
     audio.duck(false);
     cg.gameplayStart();
     this.setPanel("play");
+    this.requestWakeLock();
   }
 
   /* ---------------- hangar ---------------- */
@@ -528,6 +1012,8 @@ class Game {
         magnet: '<path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/>',
         bolt: '<path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/>',
         shield: '<path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z"/>',
+        dash: '<path d="M5 6l6 6-6 6M13 6l6 6-6 6"/>',
+        turbo: '<path d="M12 21a5 5 0 0 0 5-5c0-2-1.2-3.6-2.4-5.2C13.4 9 12.6 6.4 12 3c-.6 3.4-1.4 6-2.6 7.8C8.2 12.4 7 14 7 16a5 5 0 0 0 5 5z"/><path d="M12 21a2 2 0 0 1-2-2c0-1.4 2-4 2-4s2 2.6 2 4a2 2 0 0 1-2 2z"/>',
       }[up.icon];
       row.innerHTML = `
         <div class="ico"><svg viewBox="0 0 24 24">${icon}</svg></div>
@@ -592,7 +1078,7 @@ class Game {
     store.spendCoins(cost);
     store.setUpgrade(up.id, lvl + 1);
     audio.sfx("buy");
-    this.toast(t("upgradeBought") + " · Lv" + (lvl + 1), "good");
+    this.toast(t("upgradeBought") + " · " + t("level") + " " + (lvl + 1), "good");
     this.buildHangar();
   }
 
@@ -610,8 +1096,8 @@ class Game {
     const keymap = {
       ArrowLeft: () => this.moveLane(-1), KeyA: () => this.moveLane(-1),
       ArrowRight: () => this.moveLane(1), KeyD: () => this.moveLane(1),
-      Space: () => this.dash(), KeyW: () => this.dash(), ArrowUp: () => this.dash(),
-      KeyP: () => this.togglePause(), Escape: () => this.togglePause(),
+      Space: () => this.primary(), KeyW: () => this.dash(), ArrowUp: () => this.dash(),
+      KeyP: () => this.togglePause(),
       Enter: () => {
         if (this.state === "title") this.startRun();
         else if (this.state === "over") this.retry();
@@ -625,6 +1111,17 @@ class Game {
       audio.unlock();
       fn();
     });
+    // One shared first-input unlock: AudioContext may start suspended.
+    const unlockOnce = () => {
+      audio.unlock();
+      // The first gesture opens the audio device: give the menus a quiet loop
+      // instead of dead silence (a run raises the same bus to full level).
+      if (this.state !== "play") this.startMenuMusic();
+      window.removeEventListener("pointerdown", unlockOnce);
+      window.removeEventListener("keydown", unlockOnce);
+    };
+    window.addEventListener("pointerdown", unlockOnce);
+    window.addEventListener("keydown", unlockOnce);
 
     /* pointer: swipe / tap */
     let startX = 0, startY = 0, lastX = 0, lastY = 0, moved = false, consumed = 0, active = false;
@@ -683,6 +1180,13 @@ class Game {
     else if (this.state === "pause") this.resume();
   }
 
+  /** Space / tap: dash while running, and also the universal "continue" key. */
+  primary() {
+    if (this.state === "play") this.dash();
+    else if (this.state === "over") this.retry();
+    else if (this.state === "pause") this.resume();
+  }
+
   moveLane(dir) {
     if (this.state !== "play") return;
     const p = this.player;
@@ -690,7 +1194,9 @@ class Game {
     if (next === p.lane) return;
     p.lane = next;
     p.roll = dir * 0.55;
+    p.sq = 1.0;
     audio.sfx("lane");
+    this.ring(this.px(p.lanePos, 0), this.base - this.laneW * 0.16, "#9ff6ff", 8);
   }
 
   dash() {
@@ -698,8 +1204,13 @@ class Game {
     const p = this.player;
     if (this.gauge >= 100 && !this.overdriveActive) { this.startOverdrive(); return; }
     if (p.dashCd > 0 || this.overdriveActive) return;
-    p.dashCd = DASH_CD;
+    p.dashCd = DASH_CD * (this.dashCdMul || 1);
     p.phaseT = PHASE_TIME;
+    p.sq = 1.7;
+    if (this.tutorial && this.tutorial.step === 2) {
+      this.tutorial.dashUsed = true;
+      if (this.tutorial.barrier) this.tutorial.barrier.hit = true;
+    }
     audio.sfx("dash");
     this.ring(this.px(p.lanePos, 0), this.base - this.laneW * 0.28, "#6ff2ff", 14);
     for (let i = 0; i < 10; i++) {
@@ -719,9 +1230,31 @@ class Game {
     this.readyT = 0;
     this.gauge = 100;
     audio.sfx("overdrive");
-    this.banner = { text: t("overdriveOn"), sub: "x2 SCORE", life: 1.8, max: 1.8, color: "#ff5fa2" };
-    this.shake = 12;
+    this.banner = { text: t("overdriveOn"), sub: t("scoreX2"), life: 1.8, max: 1.8, color: "#ff5fa2" };
+    this.addShake(12);
     this.addChargeFx(30);
+  }
+
+  scoreX() { return (this.overdriveActive ? 2 : 1) * (this.hyperActive ? 2 : 1); }
+
+  startHyper() {
+    this.hyperActive = true;
+    this.hyperT = HYPER_TIME;
+    this.hyperNext += HYPER_EVERY;
+    this.banner = { text: t("hyper"), sub: t("hyperSub"), life: 2.2, max: 2.2, color: "#ffd479" };
+    audio.setHyper(true);
+    audio.sfx("overdrive");
+    this.addShake(8);
+    for (let lane = 0; lane < 3; lane++) this.spawnCoinLine(lane, 720, 5);
+  }
+
+  endHyper() {
+    if (!this.hyperActive) return;
+    this.hyperActive = false;
+    this.hyperT = 0;
+    audio.setHyper(false);
+    audio.sfx("feverBreak");
+    this.slowmo = 0.4;
   }
 
   /* ---------------- world spawning ---------------- */
@@ -732,9 +1265,11 @@ class Game {
      - a fully shut wave is only allowed when the phase dash is off cooldown
        early enough to punch through,
      - the opening two waves never block the lane the player starts in. */
+  /** 15 s sector rhythm + a coarser 30 s difficulty tier. */
   spawnGap() {
-    const base = Math.max(0.50, 1.18 - (this.sector - 1) * 0.115);
-    return base * rand(0.94, 1.06);
+    const tier = 1 + Math.floor(this.time / 30);
+    const base = Math.max(0.44, 1.16 - (this.sector - 1) * 0.085 - (tier - 1) * 0.035);
+    return base * this.gr(0.94, 1.06);
   }
 
   speedNow() {
@@ -743,13 +1278,14 @@ class Game {
 
   mkObs(type, lane, dz = 0) {
     lane = clamp(Math.round(lane), 0, 2);
-    const o = { type, lane, z: SPAWN_Z + dz, hit: false, passed: false, seed: Math.random() * 10 };
+    const o = { type, lane, z: SPAWN_Z + dz, pz: SPAWN_Z + dz, hit: false, passed: false, seed: this.rng() * 10 };
     if (type === "gate2") o.lanes = [lane, lane + 1];
     if (type === "sweeper") {
       o.lanePos = lane;
+      o.pLane = lane;
       o.dir = lane === 2 ? -1 : 1;
-      o.sweepSpeed = clamp(rand(0.72, 0.96) + (this.sector - 1) * 0.02, 0.72, 1.18);
-      o.left = Math.random() < 0.6;
+      o.sweepSpeed = clamp(this.gr(0.72, 0.96) + (this.sector - 1) * 0.02, 0.72, 1.18);
+      o.left = this.rng() < 0.6;
     }
     return o;
   }
@@ -856,7 +1392,7 @@ class Game {
   pickPattern(pool) {
     let total = 0;
     for (const p of pool) total += p.w;
-    let roll = Math.random() * total;
+    let roll = this.rng() * total;
     for (const p of pool) {
       roll -= p.w;
       if (roll <= 0) return p;
@@ -865,11 +1401,11 @@ class Game {
   }
 
   buildWave(id) {
-    const laneAny = () => (Math.random() * 3) | 0;
-    const otherLane = (l) => (l + 1 + ((Math.random() * 2) | 0)) % 3;
-    const gateStart = () => (Math.random() < 0.5 ? 0 : 1);
+    const laneAny = () => (this.rng() * 3) | 0;
+    const otherLane = (l) => (l + 1 + ((this.rng() * 2) | 0)) % 3;
+    const gateStart = () => (this.rng() < 0.5 ? 0 : 1);
     /* a second step is placed in time, not distance, so it stays dodgeable at every speed */
-    const stagger = () => this.speedNow() * rand(0.40, 0.46);
+    const stagger = () => this.speedNow() * this.gr(0.40, 0.46);
     switch (id) {
       case "gate1":
         return { obs: [this.mkObs("gate1", laneAny())] };
@@ -892,13 +1428,13 @@ class Game {
         return { obs: [this.mkObs("gate2", a), this.mkObs("gate2", a === 0 ? 1 : 0, stagger())] };
       }
       case "sweeper":
-        return { obs: [this.mkObs("sweeper", Math.random() < 0.5 ? 0 : 2)] };
+        return { obs: [this.mkObs("sweeper", this.rng() < 0.5 ? 0 : 2)] };
       case "gauntlet": {
         const first = laneAny();
         return { obs: [this.mkObs("gate1", first), this.mkObs("gate1", otherLane(first), stagger())] };
       }
       case "sweepergate": {
-        const sw = this.mkObs("sweeper", Math.random() < 0.5 ? 0 : 2);
+        const sw = this.mkObs("sweeper", this.rng() < 0.5 ? 0 : 2);
         return { obs: [sw, this.mkObs("gate1", laneAny(), stagger())] };
       }
       case "tactical": {
@@ -911,7 +1447,7 @@ class Game {
         return { obs: [this.mkObs("barrier", b), this.mkObs("barrier", otherLane(b))] };
       }
       case "sweeperbeam": {
-        const sw = this.mkObs("sweeper", Math.random() < 0.5 ? 0 : 2);
+        const sw = this.mkObs("sweeper", this.rng() < 0.5 ? 0 : 2);
         return { obs: [sw, this.mkObs("beam", (laneAny() + 1) % 3, stagger())] };
       }
       default:
@@ -960,36 +1496,71 @@ class Game {
     /* coin line: only in a lane that is open for the whole wave (or, for waves that
        close every lane at some step, past the last step) so it never leads into a gate */
     const inter = wave.segs.reduce((acc, seg) => acc.filter((l) => seg.free.includes(l)), [0, 1, 2]);
-    const coinLane = inter.length ? pick(inter) : (free.length ? pick(free) : (last.dash.length ? pick(last.dash) : 1));
-    const coinLead = (inter.length ? rand(90, 260) : this.prevLastDz + rand(90, 260));
-    if (Math.random() < 0.85) {
-      const n = 3 + ((Math.random() * 3) | 0);
+    const coinLane = inter.length ? this.gpick(inter) : (free.length ? this.gpick(free) : (last.dash.length ? this.gpick(last.dash) : 1));
+    const coinLead = (inter.length ? this.gr(90, 260) : this.prevLastDz + this.gr(90, 260));
+    if (this.rng() < 0.85) {
+      const n = 3 + ((this.rng() * 3) | 0);
       for (let i = 0; i < n; i++) {
-        this.coins.push({ lane: coinLane, z: SPAWN_Z + coinLead + i * 95, taken: false, seed: Math.random() * 6 });
+        this.coins.push({ lane: coinLane, z: SPAWN_Z + coinLead + i * 95, pz: SPAWN_Z + coinLead + i * 95, taken: false, seed: this.rng() * 6 });
       }
     }
+
+    /* hyper circuit keeps a second coin line running */
+    if (this.hyperActive) this.spawnCoinLine((coinLane + 1) % 3, SPAWN_Z + coinLead + 40, 3);
 
     /* powerup */
     this.powerupT -= 1;
     if (this.powerupT <= 0) {
-      this.powerupT = rand(7, 12);
-      const kindP = pick(["shield", "magnet", "over"]);
-      this.powerups.push({ kind: kindP, lane: coinLane, z: SPAWN_Z + coinLead + 240 + rand(0, 120), taken: false, seed: Math.random() * 6 });
+      this.powerupT = this.gr(7, 12);
+      const kindP = this.gpick(["shield", "magnet", "over"]);
+      const pz = SPAWN_Z + coinLead + 240 + this.gr(0, 120);
+      this.powerups.push({ kind: kindP, lane: coinLane, z: pz, pz, taken: false, seed: this.rng() * 6 });
     }
 
     this.spawnT = this.spawnGap();
   }
 
   /* ---------------- update ---------------- */
-  update(dt) {
+  /** Frame entry: bank real time, run whole fixed steps, keep the remainder. */
+  update(frameDt) {
+    this.acc += clamp(frameDt, 0, FRAME_CLAMP);
+    let steps = 0;
+    while (this.acc >= STEP && steps < MAX_STEPS) {
+      if (this.stepHook) this.stepHook(this.stepCount);
+      this.snapshotRender();
+      this.step(STEP);
+      this.stepCount++;
+      this.acc -= STEP;
+      steps++;
+    }
+    if (steps >= MAX_STEPS) this.acc = Math.min(this.acc, STEP);
+    this.alpha = clamp(this.acc / STEP, 0, 1);
+  }
+
+  /** Where each moving thing was one step ago, for render interpolation. */
+  snapshotRender() {
+    this.pDist = this.distance;
+    this.player.pLane = this.player.lanePos;
+    for (const o of this.obstacles) { o.pz = o.z; if (o.type === "sweeper") o.pLane = o.lanePos; }
+    for (const c of this.coins) c.pz = c.z;
+    for (const u of this.powerups) u.pz = u.z;
+  }
+
+  /** One fixed simulation step (1/60 s). Everything gameplay lives here. */
+  step(dt) {
     this.time += dt;
     if (this.banner) {
       this.banner.life -= dt;
       if (this.banner.life <= 0) this.banner = null;
     }
-    if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 60);
+    if (this.shakeT > 0) this.shakeT = Math.max(0, this.shakeT - dt);
     if (this.flashT > 0) this.flashT = Math.max(0, this.flashT - dt);
-    if (this.hitstop > 0) { this.hitstop -= dt; this.updateParticles(dt * 0.35); return; }
+    if (this.hitstop > 0) {
+      this.hitstop = Math.min(this.hitstop, 0.1) - dt;   // never freeze longer than 100 ms
+      if (this.hitstop <= 0) this.hitstop = 0;
+      this.updateParticles(dt * 0.35);
+      return;
+    }
 
     let scale = 1;
     if (this.slowmo > 0) { this.slowmo -= dt; scale = 0.62; }
@@ -999,6 +1570,17 @@ class Game {
     this.updateParticles(wdt);
     this.updateTexts(wdt);
     this.displayScore = lerp(this.displayScore, this.score, 1 - Math.pow(0.001, dt));
+  }
+
+  /* Interpolated render accessors (alpha in [0,1)). */
+  zr(o) {
+    if (o.pz == null) return o.z;
+    return o.pz + (o.z - o.pz) * this.alpha;
+  }
+  laneR(o) {
+    const cur = o.lanePos != null ? o.lanePos : o.lane;
+    if (o.pLane == null) return cur;
+    return o.pLane + (cur - o.pLane) * this.alpha;
   }
 
   updatePlay(dt) {
@@ -1013,8 +1595,15 @@ class Game {
       audio.setSector(this.sector);
       audio.sfx("sector");
       this.banner = { text: t("newSector") + " " + this.sector, sub: this.theme.name, life: 1.7, max: 1.7, color: this.theme.edge };
-      this.addScore(120 * this.sector * (this.overdriveActive ? 2 : 1), null, null);
-      this.shake = 6;
+      this.addScore(120 * this.sector * this.scoreX(), null, null);
+      this.addShake(6);
+    }
+
+    // 3-minute hyper circuit: coin rush, faster music, double score
+    if (!this.hyperActive && this.time >= this.hyperNext) this.startHyper();
+    if (this.hyperActive) {
+      this.hyperT -= dt;
+      if (this.hyperT <= 0) this.endHyper();
     }
 
     const targetSpeed = Math.min(SPEED_CAP, BASE_SPEED + (this.sector - 1) * SPEED_PER_SECTOR + (this.sectorT / SECTOR_TIME) * 55);
@@ -1022,7 +1611,7 @@ class Game {
     this.distance += this.speed * dt;
 
     // score by distance
-    this.addScore(dt * (16 + this.sector * 3) * (this.overdriveActive ? 2 : 1), null, null, true);
+    this.addScore(dt * (16 + this.sector * 3) * this.scoreX(), null, null, true);
 
     // combo decay
     if (this.comboT > 0) {
@@ -1033,6 +1622,7 @@ class Game {
     // lane smoothing
     p.lanePos = lerp(p.lanePos, p.lane, 1 - Math.pow(0.0008, dt));
     p.roll = lerp(p.roll, 0, 1 - Math.pow(0.02, dt));
+    p.sq = lerp(p.sq || 0, 0, 1 - Math.pow(0.0004, dt));   // squash & stretch decay
     p.bob += dt * 6;
 
     // timers
@@ -1070,9 +1660,13 @@ class Game {
       });
     }
 
-    // spawning
-    this.spawnT -= dt;
-    if (this.spawnT <= 0) this.spawnPattern();
+    // spawning: the onboarding script owns the field for its 15 seconds
+    if (this.tutorial) {
+      this.updateTutorial(dt);
+    } else {
+      this.spawnT -= dt;
+      if (this.spawnT <= 0) this.spawnPattern();
+    }
 
     this.updateObjects(dt);
   }
@@ -1158,7 +1752,7 @@ class Game {
       audio.sfx("shield");
       this.burst(this.px(o.lane, o.z), this.py(o.z) - 20, 22, "#7dffb0", 0.9);
       this.addText(this.px(o.lane, o.z), this.py(o.z) - 46, t("shieldBreak"), "#7dffb0", 15);
-      this.shake = 10;
+      this.addShake(10);
       this.hitstop = 0.06;
       return;
     }
@@ -1172,7 +1766,7 @@ class Game {
     audio.sfx("shield");
     this.burst(this.px(o.lane, o.z), this.py(o.z) - 20, 26, this.theme.gate, 1.1);
     this.addScore(60 * this.mult, this.px(o.lane, o.z), this.py(o.z) - 40, false, "+" + 60 * this.mult);
-    this.shake = Math.max(this.shake, 6);
+    this.addShake(6);
   }
 
   nearMiss(o) {
@@ -1182,23 +1776,28 @@ class Game {
     if (d > 1.45 || d < 0.45) return;
     if (p.phaseT > 0) return;
     this.combo += 1;
+    const prevMult = this.mult;
     this.mult = Math.min(8, 1 + Math.floor(this.combo / 3));
+    if (this.mult > prevMult) audio.sfx("combo");
     this.comboT = 3.2;
-    const gained = Math.round(12 * this.mult * (this.overdriveActive ? 2 : 1));
+    const gained = Math.round(12 * this.mult * this.scoreX());
     this.addText(this.px(p.lanePos, 0) + rand(-14, 14), this.base - this.laneW * 1.06, t("nearMiss"), this.theme.edge, 14);
     this.addScore(gained, this.px(p.lanePos, 0) + rand(-24, 24), this.base - this.laneW * 0.62, false, "+" + gained);
     this.gauge = clamp(this.gauge + 4.5 * this.chargeRate, 0, 100);
     audio.sfx("near");
-    this.shake = Math.max(this.shake, 3);
+    this.addShake(3);
   }
 
   collectCoin(c, viaMagnet) {
     const val = 1;
     this.coinsRun += val;
+    if (this.tutorial && this.tutorial.step === 1) this.tutorial.coins += 1;
     this.combo += 1;
+    const prevMult = this.mult;
     this.mult = Math.min(8, 1 + Math.floor(this.combo / 3));
+    if (this.mult > prevMult) audio.sfx("combo");
     this.comboT = 3.2;
-    const gained = Math.round(10 * this.mult * (this.overdriveActive ? 2 : 1));
+    const gained = Math.round(10 * this.mult * this.scoreX());
     const now = this.time;
     if (!this._coinTextAt || now - this._coinTextAt > 0.16) {
       this._coinTextAt = now;
@@ -1335,7 +1934,7 @@ class Game {
 
     const comboOn = this.mult > 1;
     this.dom.hudCombo.classList.toggle("on", comboOn);
-    set(this.dom.hudCombo, "x" + this.mult);
+    set(this.dom.hudComboN || this.dom.hudCombo, "x" + this.mult);
 
     const g = Math.floor(this.gauge);
     this.dom.hudGauge.style.width = clamp(this.gauge, 0, 100) + "%";
@@ -1346,6 +1945,7 @@ class Game {
     const buffs = [];
     if (this.player.shield > 0) buffs.push(`<div class="buff shield"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z"/></svg>×${this.player.shield}</div>`);
     if (this.player.magnetT > 0) buffs.push(`<div class="buff magnet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/></svg>${this.player.magnetT.toFixed(1)}s</div>`);
+    if (this.hyperActive) buffs.push(`<div class="buff od"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>${t("hyper")} ${this.hyperT.toFixed(1)}s</div>`);
     if (this.overdriveActive) buffs.push(`<div class="buff od"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>${this.overdriveT.toFixed(1)}s</div>`);
     const html = buffs.join("");
     if (force || this.dom.hudBuffs.innerHTML !== html) this.dom.hudBuffs.innerHTML = html;
@@ -1379,9 +1979,11 @@ class Game {
     this.laneW = Math.min(this.W * (portrait ? 0.265 : 0.25), this.H * 0.265, 255);
     this.zBot = FOCAL / ((this.H + 60 - this.horizon) / (this.base - this.horizon)) - FOCAL;
     this.buildStars();
+    this.buildSideLights();
     this.bg = null;
     this.bgTheme = null;
     if (this.theme) this.buildBackdrop(this.theme);
+    if (this.state === "over") this.syncOverScroll();
   }
 
   buildStars() {
@@ -1488,37 +2090,6 @@ class Game {
     g.drawImage(sun, sx - r, sy - r);
     g.restore();
 
-    /* skyline */
-    g.fillStyle = theme.cityFar;
-    for (const b of this.cityFar) g.fillRect(b.x, hz - b.h * 0.55, b.w, b.h * 0.55 + 2);
-    for (const b of this.cityNear) {
-      const top = hz - b.h;
-      g.fillStyle = theme.city;
-      g.fillRect(b.x, top, b.w, b.h + 2);
-      g.fillStyle = rgba(theme.edge, 0.42);
-      const cols = Math.max(1, Math.floor(b.w / 11));
-      const rows = Math.max(1, Math.floor(b.h / 13));
-      for (let cc = 0; cc < cols; cc++) {
-        for (let rr = 0; rr < rows; rr++) {
-          if (((cc * 5 + rr * 7 + b.x) | 0) % 4 === 0) g.fillRect(b.x + 4 + cc * 11, top + 5 + rr * 13, 2.4, 3.2);
-        }
-      }
-      g.fillStyle = rgba(theme.edge, 0.28);
-      g.fillRect(b.x, top, b.w, 1.2);
-    }
-
-    /* mirrored skyline reflection */
-    g.save();
-    g.beginPath();
-    g.rect(0, hz, W, H * 0.1);
-    g.clip();
-    g.globalAlpha = 0.10;
-    g.translate(0, hz * 2);
-    g.scale(1, -1);
-    g.fillStyle = theme.city;
-    for (const b of this.cityNear) g.fillRect(b.x, hz - b.h, b.w, b.h);
-    g.restore();
-
     /* sun reflection on the floor */
     const refl = g.createLinearGradient(0, hz, 0, hz + H * 0.30);
     refl.addColorStop(0, rgba(theme.sun[1], 0.13));
@@ -1596,6 +2167,157 @@ class Game {
 
     this.bg = c;
     this.bgTheme = theme.name;
+    this.buildCityStrips(theme);
+  }
+
+  /** Two skyline strips (far / near) that scroll at different speeds. */
+  buildCityStrips(theme) {
+    const W = this.W, hz = this.horizon, dpr = this.dpr;
+    const make = (list, color, winColor, maxH, height) => {
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(2, Math.floor(W * 2 * dpr));
+      cv.height = Math.max(2, Math.floor(height * dpr));
+      const g = cv.getContext("2d");
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, W * 2, height);
+      for (let copy = 0; copy < 2; copy++) {
+        for (const b of list) {
+          const x = b.x + copy * W;
+          const h = Math.min(height, b.h * maxH);
+          const top = height - h;
+          g.fillStyle = color;
+          g.fillRect(x, top, b.w, h + 1);
+          g.fillStyle = winColor;
+          const cols = Math.max(1, Math.floor(b.w / 11));
+          const rows = Math.max(1, Math.floor(h / 13));
+          for (let cc = 0; cc < cols; cc++) {
+            for (let rr = 0; rr < rows; rr++) {
+              if (((cc * 5 + rr * 7 + Math.round(b.x)) | 0) % 4 === 0) g.fillRect(x + 4 + cc * 11, top + 5 + rr * 13, 2.4, 3.2);
+            }
+          }
+          g.fillStyle = rgba(theme.edge, 0.22);
+          g.fillRect(x, top, b.w, 1.2);
+        }
+      }
+      return cv;
+    };
+    this.cityFarImg = make(this.cityFar, theme.cityFar, rgba(theme.edge, 0.3), 0.55, hz * 0.42);
+    this.cityNearImg = make(this.cityNear, theme.city, rgba(theme.edge, 0.42), 1, hz);
+  }
+
+  /** Depth cue: the two skyline layers slide slower than the track. */
+  drawParallax(theme) {
+    if (!this.cityFarImg || !this.cityNearImg) this.buildCityStrips(theme);
+    const W = this.W, hz = this.horizon;
+    const dist = this.rDist == null ? this.distance : this.rDist;
+    const lane = this.player ? this.laneR(this.player) - 1 : 0;
+    const farX = -(((dist * 0.010) % W) + lane * 5);
+    const nearX = -(((dist * 0.026) % W) + lane * 12);
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalAlpha = 0.94;
+    const fh = hz * 0.42;
+    ctx.drawImage(this.cityFarImg, farX, hz - fh, W * 2, fh);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(this.cityNearImg, nearX, 0, W * 2, hz);
+    ctx.restore();
+  }
+
+  /* Fixed-seed scenery for the outer lanes: same layout every resize, so the
+     decoration never flickers between frames. */
+  buildSideLights() {
+    let seed = 80211;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+    this.sideLights = [];
+    for (let i = 0; i < 26; i++) {
+      this.sideLights.push({
+        side: i % 2 ? 1 : -1,
+        k: 2.55 + rnd() * 2.3,        // lateral distance in lane widths
+        z0: rnd() * SPAWN_Z,
+        sp: 0.5 + rnd() * 0.55,       // how fast it drifts toward the camera
+        r: 0.7 + rnd() * 1.5,
+        ph: rnd() * Math.PI * 2,
+        warm: i % 3 === 0,          // a few pink/gold sparks among the cyan ones
+      });
+    }
+  }
+
+  /** Outer-lane life: neon guide rails and floating lights either side of the
+      circuit. Render-only, so the fixed 60 Hz step and its determinism are
+      untouched. */
+  drawSideDecor(theme) {
+    if (!this.sideLights) this.buildSideLights();
+    const ctx = this.ctx, H = this.H;
+    const d = this.rDist == null ? this.distance : this.rDist;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+
+    /* two dashed guide rails per side, flowing toward the camera */
+    const rails = [
+      { k: 2.30, gap: 250, len: 0.50, w: 2.6, a: 0.50 },
+      { k: 3.45, gap: 340, len: 0.38, w: 1.7, a: 0.26 },
+    ];
+    ctx.lineCap = "round";
+    for (const rail of rails) {
+      const off = d % rail.gap;
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 10; i++) {
+          const z1 = i * rail.gap + (rail.gap - off) - 220;   // reach the bottom edge
+          if (z1 > SPAWN_Z * 0.95) break;
+          const z2 = z1 + rail.gap * rail.len;
+          const p1 = this.sc(z1);
+          const p2 = this.sc(z2);
+          if (p1 < 0.05) break;
+          const xa = this.cx + side * this.laneW * rail.k * p1, ya = this.py(z1);
+          const xb = this.cx + side * this.laneW * rail.k * p2, yb = this.py(z2);
+          const a = clamp(p1 * 1.2, 0.03, 1) * rail.a;
+          // soft bloom, then the bright core: two strokes read as neon without a
+          // per-dash shadowBlur (this runs 36 times a frame)
+          ctx.strokeStyle = rgba(theme.edge, a * 0.28);
+          ctx.lineWidth = Math.max(1.6, rail.w * p1 * 2.6);
+          ctx.beginPath();
+          ctx.moveTo(xa, ya);
+          ctx.lineTo(xb, yb);
+          ctx.stroke();
+          ctx.strokeStyle = rgba(theme.edge, a);
+          ctx.lineWidth = Math.max(0.8, rail.w * p1);
+          ctx.beginPath();
+          ctx.moveTo(xa, ya);
+          ctx.lineTo(xb, yb);
+          ctx.stroke();
+        }
+      }
+    }
+
+    /* floating side lights: hover in place, drift in, loop at the horizon */
+    const range = SPAWN_Z + 260;
+    for (const l of this.sideLights) {
+      let z = (l.z0 - d * l.sp) % range;
+      if (z < 0) z += range;
+      z -= 260;
+      const p = this.sc(z);
+      if (p < 0.05) continue;
+      const bob = Math.sin(this.time * 1.6 + l.ph);
+      const x = this.cx + l.side * this.laneW * l.k * p;
+      const y = this.py(z) - H * 0.035 * p + bob * H * 0.012 * p;
+      const r = Math.max(0.6, l.r * 2.4 * p);
+      const a = clamp(p * 1.15, 0.05, 0.85) * (0.60 + 0.40 * bob);
+      const tint = l.warm ? theme.sun[0] : theme.edge;
+      // stacked soft discs instead of one hard circle: reads as a glow, not a bubble
+      ctx.fillStyle = rgba(tint, a * 0.11);
+      ctx.beginPath();
+      ctx.arc(x, y, r * 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = rgba(tint, a * 0.24);
+      ctx.beginPath();
+      ctx.arc(x, y, r * 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = rgba("#ffffff", Math.min(1, a * 1.5));
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(0.6, r * 0.45), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   sc(z) { return FOCAL / (FOCAL + z); }
@@ -1610,20 +2332,23 @@ class Game {
   draw() {
     const ctx = this.ctx;
     const theme = this.theme || themeForSector(this.sector);
+    this.rDist = this.pDist == null ? this.distance : this.pDist + (this.distance - this.pDist) * this.alpha;
     ctx.fillStyle = "#04030a";
     ctx.fillRect(0, 0, this.W, this.H);
     ctx.save();
-    const sh = Math.min(this.shake, 7);
+    const sh = this.shakeT > 0 ? Math.min(this.shake, 7) * (this.shakeT / SHAKE_TIME) : 0;
     if (sh > 0.3) ctx.translate(rand(-sh, sh), rand(-sh, sh));
 
     this.drawBackdrop(theme);
+    this.drawParallax(theme);
     this.drawGroundGrid(theme);
     this.drawTrack(theme);
+    this.drawSideDecor(theme);
 
     const items = [];
-    for (const o of this.obstacles) items.push({ z: o.z, kind: "o", ref: o });
-    for (const c of this.coins) items.push({ z: c.z, kind: "c", ref: c });
-    for (const u of this.powerups) items.push({ z: u.z, kind: "p", ref: u });
+    for (const o of this.obstacles) items.push({ z: this.zr(o), kind: "o", ref: o });
+    for (const c of this.coins) items.push({ z: this.zr(c), kind: "c", ref: c });
+    for (const u of this.powerups) items.push({ z: this.zr(u), kind: "p", ref: u });
     items.sort((a, b) => b.z - a.z);
     for (const it of items) {
       if (it.z > SPAWN_Z + 120) continue;
@@ -1653,7 +2378,19 @@ class Game {
       ctx.restore();
     }
 
-    if (this.flashT > 0) {
+    if (this.hyperActive) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const pulse = 0.05 + Math.sin(this.time * 9) * 0.02;
+      const hg = ctx.createRadialGradient(this.cx, this.H * 0.55, 10, this.cx, this.H * 0.55, this.W * 0.85);
+      hg.addColorStop(0, `rgba(255,212,121,${pulse})`);
+      hg.addColorStop(1, "rgba(255,212,121,0)");
+      ctx.fillStyle = hg;
+      ctx.fillRect(0, 0, this.W, this.H);
+      ctx.restore();
+    }
+
+    if (this.flashT > 0 && !this.motionOff) {
       ctx.save();
       ctx.globalAlpha = Math.min(0.26, this.flashT * 0.8);
       ctx.fillStyle = "#ff5fa2";
@@ -1671,7 +2408,7 @@ class Game {
   drawGroundGrid(theme) {
     const ctx = this.ctx;
     const gap = 170;
-    const off = this.distance % gap;
+    const off = (this.rDist == null ? this.distance : this.rDist) % gap;
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, this.horizon, this.W, this.H - this.horizon);
@@ -1744,7 +2481,7 @@ class Game {
 
     /* lane dividers: dashed light strips that flow toward the player */
     const gap = 130;
-    const off = this.distance % gap;
+    const off = (this.rDist == null ? this.distance : this.rDist) % gap;
     ctx.save();
     ctx.lineCap = "butt";
     for (const lx of [0.5, 1.5]) {
@@ -1784,7 +2521,7 @@ class Game {
     /* edge light posts: depth + speed cue */
     ctx.save();
     const postGap = 520;
-    const poff = this.distance % postGap;
+    const poff = (this.rDist == null ? this.distance : this.rDist) % postGap;
     for (let i = 0; i < 8; i++) {
       const z = i * postGap + (postGap - poff);
       if (z > zFar || z < 0) continue;
@@ -1820,7 +2557,7 @@ class Game {
 
   drawObstacle(o, theme) {
     const ctx = this.ctx;
-    const z = o.z;
+    const z = this.zr(o);
     const p = this.sc(z);
     if (p < 0.035) return;
     const y = this.py(z);
@@ -1842,7 +2579,7 @@ class Game {
       const aura = ctx.createLinearGradient(0, y - h * 1.15, 0, y);
       aura.addColorStop(0, rgba(color, 0));
       aura.addColorStop(0.55, rgba(color, 0.10));
-      aura.addColorStop(1, rgba(color, 0.28));
+      aura.addColorStop(1, rgba(color, 0.34));
       ctx.fillStyle = aura;
       ctx.fillRect(x0 - postW * 4, y - h * 1.15, x1 - x0 + postW * 8, h * 1.18);
 
@@ -1869,7 +2606,7 @@ class Game {
       /* horizontal laser threads */
       ctx.save();
       ctx.shadowColor = color;
-      ctx.shadowBlur = 14 * p;
+      ctx.shadowBlur = 16 * p;
       const lasers = 6;
       for (let i = 0; i < lasers; i++) {
         const yy = y - h * (0.08 + (i / (lasers - 1)) * 0.84);
@@ -1927,7 +2664,7 @@ class Game {
       const x0 = this.px(o.lane - 0.47, z);
       const x1 = this.px(o.lane + 0.47, z);
       const h = Math.max(2.5, this.H * 0.05 * p);
-      const color = theme.edge;
+      const color = theme.gate2;   // barriers read as hazards, never as scenery
       ctx.save();
       ctx.globalAlpha = fade;
       const bw = (x1 - x0) * 0.55;
@@ -2036,7 +2773,7 @@ class Game {
     }
 
     if (o.type === "sweeper") {
-      const x = this.px(o.lanePos, z);
+      const x = this.px(this.laneR(o), z);
       const h = this.H * 0.14 * p;
       const rad = this.laneW * 0.27 * p;
       const yy = y - h;
@@ -2093,19 +2830,20 @@ class Game {
 
   drawCoin(c, theme) {
     const ctx = this.ctx;
-    const p = this.sc(c.z);
+    const cz = this.zr(c);
+    const p = this.sc(cz);
     if (p < 0.05) return;
-    const x = this.px(c.lane, c.z);
-    const y = this.py(c.z) - this.H * 0.035 * p;
-    const r = this.laneW * 0.105 * p;
+    const x = this.px(c.lane, cz);
+    const y = this.py(cz) - this.H * 0.035 * p;
+    const r = this.laneW * 0.112 * p;
     const spin = this.time * 2.4 + c.seed;
     const w = Math.abs(Math.cos(spin)) * r + r * 0.22;
-    const fade = clamp((SPAWN_Z - c.z) / 220, 0, 1);
+    const fade = clamp((SPAWN_Z - cz) / 220, 0, 1);
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.translate(x, y);
     ctx.shadowColor = theme.coin;
-    ctx.shadowBlur = 18 * p;
+    ctx.shadowBlur = 22 * p;
     const g = ctx.createLinearGradient(0, -r, 0, r);
     g.addColorStop(0, "#fff6d8");
     g.addColorStop(0.5, theme.coin);
@@ -2124,14 +2862,15 @@ class Game {
 
   drawPowerup(u, theme) {
     const ctx = this.ctx;
-    const p = this.sc(u.z);
+    const uz = this.zr(u);
+    const p = this.sc(uz);
     if (p < 0.05) return;
-    const x = this.px(u.lane, u.z);
+    const x = this.px(u.lane, uz);
     const bob = Math.sin(this.time * 3 + u.seed) * this.H * 0.008 * p;
-    const y = this.py(u.z) - this.H * 0.055 * p + bob;
+    const y = this.py(uz) - this.H * 0.055 * p + bob;
     const r = this.laneW * 0.16 * p;
     const color = u.kind === "shield" ? "#7dffb0" : u.kind === "magnet" ? "#6ff2ff" : "#ff5fa2";
-    const fade = clamp((SPAWN_Z - u.z) / 220, 0, 1);
+    const fade = clamp((SPAWN_Z - uz) / 220, 0, 1);
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.translate(x, y);
@@ -2204,11 +2943,12 @@ class Game {
     const ctx = this.ctx;
     const p = this.player;
     const skin = shipById(store.profile().ship);
-    const x = this.px(p.lanePos, 0);
+    const lp = this.laneR(p);
+    const x = this.px(lp, 0);
     const y0 = this.base - this.laneW * 0.3 + this.laneW * 0.26;
     const len = this.laneW * (this.overdriveActive ? 0.95 : 0.62);
     const w0 = this.laneW * 0.10;
-    const lag = (p.lane - p.lanePos) * this.laneW * 0.85;
+    const lag = (p.lane - lp) * this.laneW * 0.85;
     const col = this.overdriveActive ? "#ff8fc0" : skin.trail;
     const g = ctx.createLinearGradient(0, y0, 0, y0 + len);
     g.addColorStop(0, rgba(col, this.overdriveActive ? 0.55 : 0.34));
@@ -2231,7 +2971,7 @@ class Game {
     const ctx = this.ctx;
     const p = this.player;
     const skin = shipById(store.profile().ship);
-    const x = this.px(p.lanePos, 0);
+    const x = this.px(this.laneR(p), 0);
     const y = this.base - this.laneW * 0.3 + Math.sin(p.bob) * 2;
     const k = this.laneW * 0.40;
     const phasing = p.phaseT > 0;
@@ -2246,7 +2986,7 @@ class Game {
     ctx.fill();
     // engine glow pool
     const glow = ctx.createRadialGradient(x, y + k * 0.55, 2, x, y + k * 0.55, k * 1.3);
-    glow.addColorStop(0, rgba(skin.glow, this.overdriveActive ? 0.55 : 0.32));
+    glow.addColorStop(0, rgba(skin.glow, this.overdriveActive ? 0.62 : 0.38));
     glow.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = glow;
     ctx.fillRect(x - k * 1.4, y - k * 0.5, k * 2.8, k * 2.4);
@@ -2265,6 +3005,8 @@ class Game {
     }
 
     ctx.translate(x, y);
+    const sq = clamp(p.sq || 0, 0, 1.7);
+    if (sq > 0.01) ctx.scale(1 + sq * 0.10, 1 - sq * 0.08);
     ctx.rotate(p.roll * 0.18);
     ctx.globalAlpha = alpha * (phasing ? 0.62 : 1);
     this.drawShip(ctx, skin, 0, 0, k * (this.overdriveActive ? 1.06 : 1), {
@@ -2427,7 +3169,9 @@ class Game {
     const bar = this.dom.hintbar;
     if (!bar) return;
     const touch = this.app.classList.contains("is-touch");
-    bar.textContent = touch ? `${t("hintMove")} · ${t("hintDash")}` : "A / D  or  ← →  move   ·   SPACE  phase dash";
+    bar.textContent = touch
+      ? `${t("hintMove")} · ${t("hintPauseKey")}`
+      : `${t("ctlHintDeskMove")} · ${t("ctlHintDeskDash")} · ${t("hintPauseKey")}`;
     bar.classList.add("on");
     clearTimeout(this._hintT);
     this._hintT = setTimeout(() => bar.classList.remove("on"), 4600);
@@ -2439,7 +3183,8 @@ class Game {
   }
 
   drawSpeedLines(theme) {
-    const base = this.overdriveActive ? 1 : clamp((this.speed - 700) / 900, 0, 1) * 0.7;
+    if (this.motionOff) return;
+    const base = this.overdriveActive || this.hyperActive ? 1 : clamp((this.speed - 700) / 900, 0, 1) * 0.7;
     if (base <= 0.02) return;
     const ctx = this.ctx;
     ctx.save();
@@ -2467,7 +3212,7 @@ class Game {
     if (!this.last) this.last = ts;
     let dt = (ts - this.last) / 1000;
     this.last = ts;
-    dt = clamp(dt, 0, 0.05);
+    dt = clamp(dt, 0, FRAME_CLAMP);
 
     if (this.state !== "pause" && this.state !== "boot" && this.state !== "hangar" && this.state !== "ad") {
       this.update(dt);
@@ -2475,17 +3220,21 @@ class Game {
       this.updateParticles(dt);
       this.updateTexts(dt);
       this.time += dt;
-      this.shake = Math.max(0, this.shake - dt * 60);
+      this.shakeT = Math.max(0, this.shakeT - dt);
     }
 
     if (this.state === "title" || this.state === "boot") {
       // Live idle scene behind the menus: drifting coins over the circuit.
       this.time += dt;
       this.distance += dt * 150;
+      this.rDist = this.distance;   // the idle scene runs without fixed-step interpolation
       const theme = themeForSector(1 + Math.floor((this.time / 14) % 5));
       this.theme = theme;
       this.drawBackdrop(theme);
+      this.drawParallax(theme);
+      this.drawGroundGrid(theme);
       this.drawTrack(theme);
+      this.drawSideDecor(theme);
       this.drawIdleCoins(theme);
       this.drawPlayer(theme);
     } else {
@@ -2503,6 +3252,6 @@ function start() {
   window.addEventListener("resize", () => game.updateMetrics());
   window.addEventListener("orientationchange", () => setTimeout(() => game.updateMetrics(), 120));
   // expose for debugging/automated checks only when explicitly asked
-  if (new URLSearchParams(location.search).has("debug")) window.__neondash = game;
+  if (new URLSearchParams(location.search).has("debug")) { window.__neondash = game; window.__neondashAudio = audio; }
 }
 start();

@@ -15,7 +15,27 @@ const state = {
   adblock: false,
   adInFlight: false,
   lastAdError: "",
+  // CrazyGames "system info": the platform tells us the player's locale and
+  // device class so the game does not have to guess from touch media queries.
+  system: { locale: "", deviceType: "", raw: null },
 };
+
+function readSystemInfo(sdk) {
+  const out = { locale: "", deviceType: "", raw: null };
+  try {
+    const user = sdk && sdk.user;
+    let info = user && user.systemInfo;
+    if (typeof info === "function") info = info();
+    if (info && typeof info.then === "function") return out; // async variant: not needed at boot
+    if (info && typeof info === "object") {
+      out.raw = info;
+      out.locale = typeof info.locale === "string" ? info.locale : "";
+      const dev = info.device || (info.deviceType ? { type: info.deviceType } : null);
+      out.deviceType = dev && typeof dev.type === "string" ? dev.type.toLowerCase() : "";
+    }
+  } catch (e) { /* system info is optional */ }
+  return out;
+}
 
 function sdkObj() {
   return state.inited && state.sdk ? state.sdk : null;
@@ -58,10 +78,17 @@ function setGameplay(on) {
 
 export const cg = {
   get available() { return state.inited; },
+  /** True when the SDK script defined window.CrazyGames.SDK at all. */
+  get present() { return state.present; },
   get adsUsable() { return state.adsUsable; },
   get adblock() { return state.adblock; },
   get env() { return state.env; },
   get lastAdError() { return state.lastAdError; },
+  get system() { return state.system; },
+  /** "en-US" | "ko-KR" | "" when the SDK had nothing to say. */
+  get locale() { return state.system.locale; },
+  /** "desktop" | "mobile" | "tablet" | "" */
+  get deviceType() { return state.system.deviceType; },
 
   /** Resolves true when a live CrazyGames session is ready. Never throws. */
   async init() {
@@ -88,6 +115,7 @@ export const cg = {
     }
 
     state.env = safe(() => state.sdk.environment, "unknown") || "unknown";
+    state.system = readSystemInfo(state.sdk);
     // Ads only exist inside the CrazyGames portal; local/preview runs are ad-free.
     if (state.env !== "crazygames") {
       state.adsUsable = false;

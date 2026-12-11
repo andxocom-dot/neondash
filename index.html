@@ -17,7 +17,7 @@
 <body>
 <div id="app" data-panel="boot">
 
-  <canvas id="stage" aria-label="Neon Dash game field" role="img"></canvas>
+  <canvas id="stage" role="img" data-i18n-aria="ariaStage"></canvas>
   <div class="fx fx-vignette"></div>
   <div class="fx fx-scan"></div>
   <div class="fx fx-flash"></div>
@@ -32,7 +32,7 @@
     </div>
     <div class="midcol">
       <div class="sectorchip"><span data-i18n="sector">Sector</span><b id="hudSector">1</b></div>
-      <div class="combochip" id="hudCombo">x1</div>
+      <div class="combochip" id="hudCombo"><span class="lbl" data-i18n="comboLabel">Combo</span><b id="hudComboN">x1</b></div>
     </div>
     <div class="hud-col right">
       <div class="pills">
@@ -41,11 +41,11 @@
           <span id="hudCoins">0</span>
         </div>
         <div class="hbtns">
-          <button class="hbtn" id="btnSound" type="button" aria-label="Sound">
-            <svg viewBox="0 0 24 24" id="icoSound"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave1" d="M16.5 8.5a5 5 0 0 1 0 7"/><path class="wave2" d="M19 6a8.5 8.5 0 0 1 0 12"/></svg>
+          <button class="hbtn" id="btnSound" type="button" data-i18n-aria="ariaSound">
+            <svg viewBox="0 0 24 24" id="icoSound" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave1" d="M16.5 8.5a5 5 0 0 1 0 7"/><path class="wave2" d="M19 6a8.5 8.5 0 0 1 0 12"/></svg>
           </button>
-          <button class="hbtn" id="btnPause" type="button" aria-label="Pause">
-            <svg viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg>
+          <button class="hbtn" id="btnPause" type="button" data-i18n-aria="ariaPause">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg>
           </button>
         </div>
       </div>
@@ -60,12 +60,26 @@
     </div>
   </div>
 
-  <button class="dashbtn" id="btnDash" type="button" aria-label="Phase Dash">
-    <svg viewBox="0 0 24 24"><path d="M13 3 5 14h5l-1 7 8-11h-5l1-7z"/></svg>
+  <button class="dashbtn" id="btnDash" type="button" data-i18n-aria="ariaDash">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h5l-1 7 8-11h-5l1-7z"/></svg>
     <span class="lbl">DASH</span>
   </button>
 
-  <div class="hintbar" id="hintbar"></div>
+  <div class="hintbar" id="hintbar" role="status"></div>
+
+  <div class="ctrlhint" id="ctrlHint" aria-hidden="true">
+    <div class="ck desk"><span class="keys"><kbd>←</kbd><kbd>→</kbd><em>A</em><em>D</em></span><span data-i18n="ctlMove">Change lane</span></div>
+    <div class="ck desk"><kbd>SPACE</kbd><span data-i18n="ctlDash">Phase dash</span></div>
+    <div class="ck touch"><span class="gest">⇄</span><span data-i18n="ctlTapHint">Swipe or tap left / right</span></div>
+    <div class="ck touch"><span class="gest">⇡</span><span data-i18n="ctlDashHint">Swipe up or press DASH</span></div>
+  </div>
+
+  <div class="tutcard" id="tutCard" role="status">
+    <div class="tut-ico" id="tutIco" aria-hidden="true"></div>
+    <div class="tut-text" id="tutText"></div>
+  </div>
+
+  <button class="skipbtn" id="btnSkip" type="button" data-i18n-aria="ariaSkip"><span data-i18n="tutSkip">SKIP</span></button>
 
   <!-- boot -->
   <section class="overlay show" data-overlay="boot">
@@ -73,6 +87,7 @@
       <div class="logo"><span class="l1">NEON</span><span class="l2">DASH</span></div>
       <div class="loadbar"><i></i></div>
       <div class="hint" data-i18n="loading">Loading</div>
+      <button class="btn btn-ghost boot-retry" id="btnBootRetry" type="button" hidden data-i18n="bootRetry">Retry</button>
     </div>
   </section>
 
@@ -87,6 +102,14 @@
         <div class="stat-chips">
           <div class="chip"><span data-i18n="best">Best</span><b id="titleBest">0</b></div>
           <div class="chip gold"><span data-i18n="coins">Coins</span><b id="titleCoins">0</b></div>
+          <div class="chip"><span data-i18n="dailyBest">Today</span><b id="titleDaily">0</b></div>
+          <div class="chip"><span data-i18n="streak">Streak</span><b id="titleStreak">0</b></div>
+        </div>
+
+        <div class="goal" id="titleGoal" hidden>
+          <div class="goal-top"><span data-i18n="nextGoal">Next unlock</span><b id="titleGoalName"></b></div>
+          <div class="goal-bar"><i id="titleGoalBar"></i></div>
+          <div class="goal-note" id="titleGoalNote"></div>
         </div>
 
         <button class="btn btn-primary play" id="btnPlay" type="button" data-i18n="play">Play</button>
@@ -96,24 +119,17 @@
           <button class="btn btn-ghost" id="btnHow" type="button" data-i18n="controls">Controls</button>
         </div>
 
-        <div class="legend" id="legend" hidden>
-          <div class="li desk"><span data-i18n="ctlMove">Change lane</span><span><kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd></span></div>
-          <div class="li desk"><span data-i18n="ctlDash">Phase dash</span><span><kbd>Space</kbd> / <kbd>W</kbd> / <kbd>↑</kbd></span></div>
-          <div class="li desk"><span data-i18n="ctlPause">Pause</span><span><kbd>P</kbd> / <kbd>Esc</kbd></span></div>
-          <div class="li desk"><span data-i18n="ctlMouse">Mouse</span><span data-i18n="ctlMouseHint">Click left / right to switch · center to dash</span></div>
-          <div class="li touch"><span data-i18n="ctlMove">Change lane</span><span data-i18n="ctlTapHint">Swipe or tap left / right</span></div>
-          <div class="li touch"><span data-i18n="ctlDash">Phase dash</span><span data-i18n="ctlDashHint">Swipe up or press DASH</span></div>
-          <div class="li"><span data-i18n="ctlGoal">Survive, chain combos, ride overdrive</span><span></span></div>
-        </div>
-
         <div class="title-foot">
           <div class="lang-seg" id="langSeg">
             <button type="button" data-lang="en">EN</button>
             <button type="button" data-lang="ko">KO</button>
           </div>
           <button class="iconbtn" id="btnSound2" type="button">
-            <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>
-            <span id="soundLabel">Sound</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>
+            <span id="soundLabel" data-i18n="sound">Sound</span>
+          </button>
+          <button class="iconbtn" id="btnSettings" type="button" data-i18n-aria="ariaSettings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg>
           </button>
         </div>
         <div class="credit">Andxo Studio</div>
@@ -121,9 +137,29 @@
     </div>
   </section>
 
+  <!-- controls -->
+  <section class="overlay" data-overlay="controls">
+    <div class="panel panel-narrow">
+      <div class="over-head">
+        <div class="verdict" data-i18n="controls">Controls</div>
+      </div>
+      <div class="legend" id="legend">
+        <div class="li desk"><span data-i18n="ctlMove">Change lane</span><span><kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd></span></div>
+        <div class="li desk"><span data-i18n="ctlDash">Phase dash</span><span><kbd>Space</kbd> / <kbd>W</kbd> / <kbd>↑</kbd></span></div>
+        <div class="li desk"><span data-i18n="ctlPause">Pause</span><span><kbd>P</kbd> <span data-i18n="ctlOrButton">or the pause button</span></span></div>
+        <div class="li desk"><span data-i18n="ctlMouse">Mouse</span><span data-i18n="ctlMouseHint">Click left / right to switch · center to dash</span></div>
+        <div class="li touch"><span data-i18n="ctlMove">Change lane</span><span data-i18n="ctlTapHint">Swipe or tap left / right</span></div>
+        <div class="li touch"><span data-i18n="ctlDash">Phase dash</span><span data-i18n="ctlDashHint">Swipe up or press DASH</span></div>
+        <div class="li"><span data-i18n="ctlGoal">Dodge gates, dash barriers, chain combos</span><span></span></div>
+      </div>
+      <button class="btn btn-ghost tut-toggle" id="btnTut" type="button"></button>
+      <button class="btn btn-primary" id="btnHowBack" type="button" data-i18n="back">Back</button>
+    </div>
+  </section>
+
   <!-- pause -->
   <section class="overlay" data-overlay="pause">
-    <div class="panel">
+    <div class="panel panel-narrow">
       <div class="over-head">
         <div class="verdict" data-i18n="paused">Paused</div>
       </div>
@@ -136,15 +172,17 @@
       <div class="row" style="margin-top:9px">
         <button class="btn btn-ghost" id="btnQuit" type="button" data-i18n="quit">Quit run</button>
         <button class="btn btn-ghost" id="btnPauseSound" type="button" data-i18n="sound">Sound</button>
+        <button class="btn btn-ghost" id="btnPauseSettings" type="button" data-i18n="settings">Settings</button>
       </div>
     </div>
   </section>
 
   <!-- game over -->
   <section class="overlay" data-overlay="over">
-    <div class="panel">
+    <div class="panel panel-over">
+      <div class="over-body">
       <div class="over-head">
-        <div class="verdict" id="overVerdict">Game Over</div>
+        <div class="verdict" id="overVerdict" data-i18n="gameOver">Game Over</div>
         <div class="verdict-sub" id="overSub"></div>
       </div>
       <div class="bigscore" id="overScore">0</div>
@@ -158,17 +196,55 @@
         <div class="res"><span data-i18n="distance">Distance</span><b id="overDist">0</b></div>
       </div>
 
-      <div class="adzone" id="adzone">
-        <button class="btn btn-ad" id="btnRevive" type="button"><span class="ico">▶</span><span id="reviveLabel">Revive</span></button>
-        <button class="btn btn-ad" id="btnDouble" type="button"><span class="ico">✦</span><span id="doubleLabel">Double coins</span></button>
-        <div class="adnote" id="adnote" data-i18n="adNote">Watch an ad to keep going</div>
+      <div class="goal goal-over" id="overGoal">
+        <div class="goal-top"><span data-i18n="nextGoal">Next unlock</span><b id="overGoalName"></b></div>
+        <div class="goal-bar"><i id="overGoalBar"></i></div>
+        <div class="goal-row">
+          <span class="goal-note" id="overGoalNote"></span>
+          <button class="buy" id="btnOverBuy" type="button"></button>
+        </div>
       </div>
 
-      <button class="btn btn-primary" id="btnRetry" type="button" data-i18n="retry">Retry</button>
-      <div class="row" style="margin-top:9px">
-        <button class="btn btn-ghost" id="btnOverHangar" type="button" data-i18n="hangar">Hangar</button>
-        <button class="btn btn-ghost" id="btnHome" type="button" data-i18n="home">Home</button>
+      <div class="history" id="overHistory"></div>
+
+      <div class="adzone" id="adzone">
+        <button class="btn btn-ad" id="btnRevive" type="button"><span class="ico" aria-hidden="true">▶</span><span id="reviveLabel" data-i18n="reviveLabel">Revive</span></button>
+        <button class="btn btn-ad" id="btnDouble" type="button"><span class="ico" aria-hidden="true">✦</span><span id="doubleLabel" data-i18n="doubleLabel">Double coins</span></button>
+        <div class="adnote" id="adnote" data-i18n="adNote">Watch an ad to keep going</div>
       </div>
+      </div>
+
+      <div class="retry-foot">
+        <button class="btn btn-primary" id="btnRetry" type="button" data-i18n="retry">Retry</button>
+        <div class="row over-nav">
+          <button class="btn btn-ghost" id="btnOverHangar" type="button" data-i18n="hangar">Hangar</button>
+          <button class="btn btn-ghost" id="btnHome" type="button" data-i18n="home">Home</button>
+        </div>
+        <div class="retry-hint" data-i18n="tapToRetry">Tap anywhere or press SPACE to retry</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- settings -->
+  <section class="overlay" data-overlay="settings">
+    <div class="panel panel-narrow">
+      <div class="over-head">
+        <div class="verdict" data-i18n="settings">Settings</div>
+      </div>
+      <div class="setrow">
+        <span data-i18n="volume">Master volume</span>
+        <input type="range" id="setVolume" min="0" max="100" step="1" data-i18n-aria="ariaVolume">
+        <b id="setVolumeVal">62%</b>
+      </div>
+      <div class="setrow">
+        <span data-i18n="sound">Sound</span>
+        <button class="btn btn-ghost" id="setMute" type="button"></button>
+      </div>
+      <div class="setrow">
+        <span data-i18n="reducedMotion">Reduce motion</span>
+        <button class="btn btn-ghost" id="setMotion" type="button"></button>
+      </div>
+      <button class="btn btn-primary" id="btnSetBack" type="button" data-i18n="back">Back</button>
     </div>
   </section>
 
@@ -196,7 +272,7 @@
     </div>
   </section>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status"></div>
 </div>
 <script type="module" src="./src/game.js"></script>
 </body>

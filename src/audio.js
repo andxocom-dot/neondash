@@ -21,6 +21,9 @@ export class AudioEngine {
     this.musicBus = null;
     this.sfxBus = null;
     this.ducked = false;
+    this.hyper = false;
+    this.musicLevel = 0.9;   // target level of the music bus (title uses a quieter one)
+    this.volume = 0.62;   // master volume (0..1), persisted by the settings screen
     this._lastCoin = 0;
   }
 
@@ -31,7 +34,7 @@ export class AudioEngine {
     try {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.62;
+      this.master.gain.value = this.muted ? 0 : this.volume;
       this.master.connect(this.ctx.destination);
 
       const comp = this.ctx.createDynamicsCompressor();
@@ -71,33 +74,66 @@ export class AudioEngine {
 
   setMuted(m) {
     this.muted = !!m;
-    if (this.master) {
-      const g = this.master.gain;
-      const now = this.ctx.currentTime;
-      g.cancelScheduledValues(now);
-      g.setTargetAtTime(this.muted ? 0 : 0.62, now, 0.03);
-    }
+    this.applyGain();
   }
 
-  /** Ads / tab-hidden: keep state, just silence. */
+  /** Master volume 0..1: the settings slider calls this, the value is saved by the game. */
+  setVolume(v) {
+    const n = Math.max(0, Math.min(1, Number(v)));
+    this.volume = Number.isFinite(n) ? n : 0.62;
+    this.applyGain();
+  }
+
+  applyGain() {
+    if (!this.master) return;
+    const g = this.master.gain;
+    const now = this.ctx.currentTime;
+    g.cancelScheduledValues(now);
+    g.setTargetAtTime(this.muted ? 0 : this.volume, now, 0.03);
+  }
+
+  /** Ads / tab-hidden / pause: keep state, just silence (or restore the level). */
   duck(on) {
     if (!this.ready) return;
     this.ducked = !!on;
+    this.setMusicGain(on ? 0.0001 : this.musicLevel);
+  }
+
+  setMusicGain(v) {
+    if (!this.ready || !this.musicBus) return;
     const g = this.musicBus.gain;
     const now = this.ctx.currentTime;
     g.cancelScheduledValues(now);
-    g.setTargetAtTime(on ? 0.0001 : 0.9, now, 0.08);
+    g.setTargetAtTime(v, now, 0.08);
+  }
+
+  /** Music bus level while not ducked: 0.9 in a run, ~0.3 on the title. */
+  setMusicLevel(v) {
+    const n = Math.max(0.0001, Math.min(1, Number(v)));
+    this.musicLevel = Number.isFinite(n) ? n : 0.9;
+    if (!this.ducked) this.setMusicGain(this.musicLevel);
   }
 
   setSector(sector) {
     this.sector = Math.max(1, sector | 0);
-    this.bpm = Math.min(148, 104 + (this.sector - 1) * 5);
+    this.bpm = Math.min(this.hyper ? 168 : 148, 104 + (this.sector - 1) * 5 + (this.hyper ? 18 : 0));
+  }
+
+  /** Hyper circuit: lift the tempo for the bonus window. */
+  setHyper(on) {
+    this.hyper = !!on;
+    this.setSector(this.sector);
   }
 
   /* ---------------- music ---------------- */
-  startMusic() {
+  startMusic(level) {
+    if (typeof level === "number") this.musicLevel = Math.max(0.0001, Math.min(1, level));
     if (!this.ensure()) return;
     this.unlock();
+    // Starting music always clears a leftover duck: a pause that ended in
+    // "quit" (or an interrupted ad) used to leave the bus at 0.0001 forever.
+    this.ducked = false;
+    this.setMusicGain(this.musicLevel);
     if (this.musicOn) return;
     this.musicOn = true;
     this.step = 0;
@@ -275,6 +311,18 @@ export class AudioEngine {
         break;
       case "sector":
         [0, 0.09, 0.18, 0.3].forEach((d, i) => this.tone({ freq: mtof(69 + i * 3), t: t + d, dur: 0.3, type: "triangle", gain: 0.05, cutoff: 5000, release: 0.25 }));
+        break;
+      case "combo":
+        [0, 0.05].forEach((d, i) => this.tone({ freq: mtof(76 + i * 5), t: t + d, dur: 0.09, type: "square", gain: 0.035, cutoff: 7000, release: 0.04 }));
+        break;
+      case "pause":
+        this.tone({ freq: 620, glideTo: 300, t, dur: 0.16, type: "triangle", gain: 0.06, cutoff: 2600, release: 0.08 });
+        break;
+      case "resume":
+        this.tone({ freq: 360, glideTo: 720, t, dur: 0.16, type: "triangle", gain: 0.06, cutoff: 3200, release: 0.08 });
+        break;
+      case "retry":
+        [0, 0.07, 0.14].forEach((d, i) => this.tone({ freq: mtof(64 + i * 5), t: t + d, dur: 0.12, type: "square", gain: 0.045, cutoff: 5200, release: 0.05 }));
         break;
       case "ui":
         this.tone({ freq: 880, t, dur: 0.05, type: "triangle", gain: 0.05, cutoff: 5000, release: 0.03 });
