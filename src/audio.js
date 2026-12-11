@@ -294,6 +294,15 @@ export class AudioEngine {
       case "sector":
         [0, 0.09, 0.18, 0.3].forEach((d, i) => this.tone({ freq: mtof(69 + i * 3), t: t + d, dur: 0.3, type: "triangle", gain: 0.05, cutoff: 5000, release: 0.25 }));
         break;
+      case "pause":
+        this.tone({ freq: 620, glideTo: 300, t, dur: 0.16, type: "triangle", gain: 0.06, cutoff: 2600, release: 0.08 });
+        break;
+      case "resume":
+        this.tone({ freq: 360, glideTo: 720, t, dur: 0.16, type: "triangle", gain: 0.06, cutoff: 3200, release: 0.08 });
+        break;
+      case "retry":
+        [0, 0.07, 0.14].forEach((d, i) => this.tone({ freq: mtof(64 + i * 5), t: t + d, dur: 0.12, type: "square", gain: 0.045, cutoff: 5200, release: 0.05 }));
+        break;
       case "ui":
         this.tone({ freq: 880, t, dur: 0.05, type: "triangle", gain: 0.05, cutoff: 5000, release: 0.03 });
         break;

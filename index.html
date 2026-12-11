@@ -128,6 +128,9 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>
             <span id="soundLabel" data-i18n="sound">Sound</span>
           </button>
+          <button class="iconbtn" id="btnSettings" type="button" data-i18n-aria="ariaSettings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg>
+          </button>
         </div>
         <div class="credit">Andxo Studio</div>
       </div>
@@ -169,6 +172,7 @@
       <div class="row" style="margin-top:9px">
         <button class="btn btn-ghost" id="btnQuit" type="button" data-i18n="quit">Quit run</button>
         <button class="btn btn-ghost" id="btnPauseSound" type="button" data-i18n="sound">Sound</button>
+        <button class="btn btn-ghost" id="btnPauseSettings" type="button" data-i18n="settings">Settings</button>
       </div>
     </div>
   </section>
@@ -214,6 +218,29 @@
         <button class="btn btn-ghost" id="btnHome" type="button" data-i18n="home">Home</button>
       </div>
       <div class="retry-hint" data-i18n="tapToRetry">Tap anywhere or press SPACE to retry</div>
+    </div>
+  </section>
+
+  <!-- settings -->
+  <section class="overlay" data-overlay="settings">
+    <div class="panel panel-narrow">
+      <div class="over-head">
+        <div class="verdict" data-i18n="settings">Settings</div>
+      </div>
+      <div class="setrow">
+        <span data-i18n="volume">Master volume</span>
+        <input type="range" id="setVolume" min="0" max="100" step="1" data-i18n-aria="ariaVolume">
+        <b id="setVolumeVal">62%</b>
+      </div>
+      <div class="setrow">
+        <span data-i18n="sound">Sound</span>
+        <button class="btn btn-ghost" id="setMute" type="button"></button>
+      </div>
+      <div class="setrow">
+        <span data-i18n="reducedMotion">Reduce motion</span>
+        <button class="btn btn-ghost" id="setMotion" type="button"></button>
+      </div>
+      <button class="btn btn-primary" id="btnSetBack" type="button" data-i18n="back">Back</button>
     </div>
   </section>
 

@@ -151,6 +151,7 @@ class Game {
   }
 
   addShake(n) {
+    if (this.motionOff) { this.shake = 0; this.shakeT = 0; return; }
     this.shake = Math.max(this.shake, n);
     this.shakeT = SHAKE_TIME;
   }
@@ -193,7 +194,9 @@ class Game {
     setLang(this.save.lang);
     audio.setMuted(!this.save.sound);
     audio.setVolume(this.save.volume);
-    this.syncSoundUi();
+    this.motionOff = !!this.save.reduceMotion;
+    this.app.classList.toggle("reduce-motion", this.motionOff);
+    this.applySettings();
 
     // Device class: SDK answer wins once it arrives, this is the instant guess.
     const coarse = window.matchMedia("(pointer: coarse)").matches;
@@ -238,7 +241,8 @@ class Game {
       "btnSkip", "btnTut", "tutCard", "tutText", "tutIco", "ctrlHint",
       "titleGoal", "titleGoalName", "titleGoalBar", "titleGoalNote",
       "titleDaily", "titleStreak", "overGoal", "overGoalName", "overGoalBar",
-      "overGoalNote", "btnOverBuy", "overHistory",
+      "overGoalNote", "btnOverBuy", "overHistory", "btnSettings", "btnPauseSettings",
+      "setVolume", "setVolumeVal", "setMute", "setMotion", "btnSetBack",
     ];
     this.dom = {};
     for (const id of ids) this.dom[id] = $(id);
@@ -270,6 +274,22 @@ class Game {
     click("btnSkip", () => this.endTutorial(false));
     click("btnTut", () => this.toggleTutorial());
     click("btnOverBuy", () => this.buyNextGoal());
+    click("btnSettings", () => this.openSettings());
+    click("btnPauseSettings", () => this.openSettings());
+    click("btnSetBack", () => this.closeSettings());
+    click("setMute", () => { this.toggleSound(); this.applySettings(); });
+    click("setMotion", () => {
+      store.setReduceMotion(!store.profile().reduceMotion);
+      this.applySettings();
+      audio.sfx("ui");
+    });
+    if (this.dom.setVolume) {
+      this.dom.setVolume.addEventListener("input", (e) => {
+        store.setVolumePref(Number(e.target.value) / 100);
+        audio.setVolume(store.profile().volume);
+        this.syncVolumeUi();
+      });
+    }
 
     /* The whole result screen is a retry button (buttons keep their own jobs). */
     this.panels.filter((p) => p.dataset.overlay === "over").forEach((p) => {
@@ -290,6 +310,61 @@ class Game {
       else if (!document.hidden && this.state === "play") this.requestWakeLock();
     });
     window.addEventListener("blur", () => { if (this.state === "play") this.pause(); });
+  }
+
+  /* ---------------- settings panel ---------------- */
+  openSettings() {
+    if (this.state === "play" || this.state === "boot") return;
+    this.returnPanel = this.state === "settings" ? this.returnPanel : this.state;
+    this.state = "settings";
+    this.app.dataset.panel = "settings";
+    for (const p of this.panels) p.classList.toggle("show", p.dataset.overlay === "settings");
+    this.applySettings();
+    audio.sfx("ui");
+  }
+
+  closeSettings() {
+    const back = this.returnPanel || "title";
+    audio.sfx("ui");
+    if (back === "hangar") return this.openHangar();
+    if (back === "pause") { this.setPanel("pause"); return; }
+    this.showTitle();
+  }
+
+  /* Volume slider, mute and reduced-motion state live in one place. */
+  applySettings() {
+    const prof = store.profile();
+    audio.setVolume(prof.volume);
+    audio.setMuted(this.platformMuted || !prof.sound);
+    this.motionOff = !!prof.reduceMotion;
+    this.app.classList.toggle("reduce-motion", this.motionOff);
+    this.syncVolumeUi();
+    this.syncMotionUi();
+    this.syncSoundUi();
+  }
+
+  syncVolumeUi() {
+    const prof = store.profile();
+    if (this.dom.setVolume) this.dom.setVolume.value = String(Math.round(prof.volume * 100));
+    if (this.dom.setVolumeVal) this.dom.setVolumeVal.textContent = Math.round(prof.volume * 100) + "%";
+  }
+
+  syncMotionUi() {
+    const on = !!store.profile().reduceMotion;
+    const btn = this.dom.setMotion;
+    if (btn) {
+      btn.textContent = on ? t("on") : t("off");
+      btn.classList.toggle("on", on);
+    }
+  }
+
+  syncMuteUi() {
+    const on = !!store.profile().sound;
+    const btn = this.dom.setMute;
+    if (btn) {
+      btn.textContent = on ? t("on") : t("off");
+      btn.classList.toggle("on", on);
+    }
   }
 
   /* ---------------- controls panel ---------------- */
@@ -519,6 +594,7 @@ class Game {
     this.save = store.profile();
     audio.sfx("ui");
     this.syncStaticLabels();
+    this.applySettings();
     if (this.state === "hangar") this.buildHangar();
     this.refreshAdButtons();
   }
@@ -533,6 +609,7 @@ class Game {
   }
 
   syncSoundUi() {
+    this.syncMuteUi();
     const on = store.profile().sound;
     const label = on ? t("soundOn") : t("soundOff");
     if (this.dom.soundLabel) this.dom.soundLabel.textContent = label;
@@ -745,6 +822,7 @@ class Game {
   }
 
   retry() {
+    audio.sfx("retry");
     this.maybeMidgameAd().then(() => this.startRun());
   }
 
@@ -838,7 +916,9 @@ class Game {
   /* ---------------- pause ---------------- */
   pause() {
     if (this.state !== "play") return;
+    this.savedRun = true;
     this.state = "pause";
+    audio.sfx("pause");
     audio.duck(true);
     cg.gameplayStop();
     this.dom.pauseScore.textContent = fmt(this.score);
@@ -850,7 +930,11 @@ class Game {
   }
 
   resume() {
-    if (this.state !== "pause") return;
+    if (this.state !== "pause") {
+      if (this.state === "settings" && this.savedRun) { this.setPanel("play"); this.requestWakeLock(); }
+      return;
+    }
+    audio.sfx("resume");
     audio.duck(false);
     cg.gameplayStart();
     this.setPanel("play");
@@ -1438,7 +1522,12 @@ class Game {
     }
     if (this.shakeT > 0) this.shakeT = Math.max(0, this.shakeT - dt);
     if (this.flashT > 0) this.flashT = Math.max(0, this.flashT - dt);
-    if (this.hitstop > 0) { this.hitstop -= dt; this.updateParticles(dt * 0.35); return; }
+    if (this.hitstop > 0) {
+      this.hitstop = Math.min(this.hitstop, 0.1) - dt;   // never freeze longer than 100 ms
+      if (this.hitstop <= 0) this.hitstop = 0;
+      this.updateParticles(dt * 0.35);
+      return;
+    }
 
     let scale = 1;
     if (this.slowmo > 0) { this.slowmo -= dt; scale = 0.62; }
@@ -1962,37 +2051,6 @@ class Game {
     g.drawImage(sun, sx - r, sy - r);
     g.restore();
 
-    /* skyline */
-    g.fillStyle = theme.cityFar;
-    for (const b of this.cityFar) g.fillRect(b.x, hz - b.h * 0.55, b.w, b.h * 0.55 + 2);
-    for (const b of this.cityNear) {
-      const top = hz - b.h;
-      g.fillStyle = theme.city;
-      g.fillRect(b.x, top, b.w, b.h + 2);
-      g.fillStyle = rgba(theme.edge, 0.42);
-      const cols = Math.max(1, Math.floor(b.w / 11));
-      const rows = Math.max(1, Math.floor(b.h / 13));
-      for (let cc = 0; cc < cols; cc++) {
-        for (let rr = 0; rr < rows; rr++) {
-          if (((cc * 5 + rr * 7 + b.x) | 0) % 4 === 0) g.fillRect(b.x + 4 + cc * 11, top + 5 + rr * 13, 2.4, 3.2);
-        }
-      }
-      g.fillStyle = rgba(theme.edge, 0.28);
-      g.fillRect(b.x, top, b.w, 1.2);
-    }
-
-    /* mirrored skyline reflection */
-    g.save();
-    g.beginPath();
-    g.rect(0, hz, W, H * 0.1);
-    g.clip();
-    g.globalAlpha = 0.10;
-    g.translate(0, hz * 2);
-    g.scale(1, -1);
-    g.fillStyle = theme.city;
-    for (const b of this.cityNear) g.fillRect(b.x, hz - b.h, b.w, b.h);
-    g.restore();
-
     /* sun reflection on the floor */
     const refl = g.createLinearGradient(0, hz, 0, hz + H * 0.30);
     refl.addColorStop(0, rgba(theme.sun[1], 0.13));
@@ -2070,6 +2128,60 @@ class Game {
 
     this.bg = c;
     this.bgTheme = theme.name;
+    this.buildCityStrips(theme);
+  }
+
+  /** Two skyline strips (far / near) that scroll at different speeds. */
+  buildCityStrips(theme) {
+    const W = this.W, hz = this.horizon, dpr = this.dpr;
+    const make = (list, color, winColor, maxH, height) => {
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(2, Math.floor(W * 2 * dpr));
+      cv.height = Math.max(2, Math.floor(height * dpr));
+      const g = cv.getContext("2d");
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, W * 2, height);
+      for (let copy = 0; copy < 2; copy++) {
+        for (const b of list) {
+          const x = b.x + copy * W;
+          const h = Math.min(height, b.h * maxH);
+          const top = height - h;
+          g.fillStyle = color;
+          g.fillRect(x, top, b.w, h + 1);
+          g.fillStyle = winColor;
+          const cols = Math.max(1, Math.floor(b.w / 11));
+          const rows = Math.max(1, Math.floor(h / 13));
+          for (let cc = 0; cc < cols; cc++) {
+            for (let rr = 0; rr < rows; rr++) {
+              if (((cc * 5 + rr * 7 + Math.round(b.x)) | 0) % 4 === 0) g.fillRect(x + 4 + cc * 11, top + 5 + rr * 13, 2.4, 3.2);
+            }
+          }
+          g.fillStyle = rgba(theme.edge, 0.22);
+          g.fillRect(x, top, b.w, 1.2);
+        }
+      }
+      return cv;
+    };
+    this.cityFarImg = make(this.cityFar, theme.cityFar, rgba(theme.edge, 0.3), 0.55, hz * 0.42);
+    this.cityNearImg = make(this.cityNear, theme.city, rgba(theme.edge, 0.42), 1, hz);
+  }
+
+  /** Depth cue: the two skyline layers slide slower than the track. */
+  drawParallax(theme) {
+    if (!this.cityFarImg || !this.cityNearImg) this.buildCityStrips(theme);
+    const W = this.W, hz = this.horizon;
+    const dist = this.rDist == null ? this.distance : this.rDist;
+    const lane = this.player ? this.laneR(this.player) - 1 : 0;
+    const farX = -(((dist * 0.010) % W) + lane * 5);
+    const nearX = -(((dist * 0.026) % W) + lane * 12);
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalAlpha = 0.94;
+    const fh = hz * 0.42;
+    ctx.drawImage(this.cityFarImg, farX, hz - fh, W * 2, fh);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(this.cityNearImg, nearX, 0, W * 2, hz);
+    ctx.restore();
   }
 
   sc(z) { return FOCAL / (FOCAL + z); }
@@ -2092,6 +2204,7 @@ class Game {
     if (sh > 0.3) ctx.translate(rand(-sh, sh), rand(-sh, sh));
 
     this.drawBackdrop(theme);
+    this.drawParallax(theme);
     this.drawGroundGrid(theme);
     this.drawTrack(theme);
 
@@ -2140,7 +2253,7 @@ class Game {
       ctx.restore();
     }
 
-    if (this.flashT > 0) {
+    if (this.flashT > 0 && !this.motionOff) {
       ctx.save();
       ctx.globalAlpha = Math.min(0.26, this.flashT * 0.8);
       ctx.fillStyle = "#ff5fa2";
@@ -2414,7 +2527,7 @@ class Game {
       const x0 = this.px(o.lane - 0.47, z);
       const x1 = this.px(o.lane + 0.47, z);
       const h = Math.max(2.5, this.H * 0.05 * p);
-      const color = theme.edge;
+      const color = theme.gate2;   // barriers read as hazards, never as scenery
       ctx.save();
       ctx.globalAlpha = fade;
       const bw = (x1 - x0) * 0.55;
@@ -2933,6 +3046,7 @@ class Game {
   }
 
   drawSpeedLines(theme) {
+    if (this.motionOff) return;
     const base = this.overdriveActive || this.hyperActive ? 1 : clamp((this.speed - 700) / 900, 0, 1) * 0.7;
     if (base <= 0.02) return;
     const ctx = this.ctx;
@@ -2979,6 +3093,7 @@ class Game {
       const theme = themeForSector(1 + Math.floor((this.time / 14) % 5));
       this.theme = theme;
       this.drawBackdrop(theme);
+      this.drawParallax(theme);
       this.drawTrack(theme);
       this.drawIdleCoins(theme);
       this.drawPlayer(theme);

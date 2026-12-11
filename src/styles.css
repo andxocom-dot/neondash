@@ -361,7 +361,7 @@ canvas#stage{
   display:inline-flex;align-items:center;gap:6px;padding:calc(8px * var(--u)) calc(11px * var(--u));border-radius:calc(10px * var(--u));
   background:rgba(255,255,255,.05);border:1px solid rgba(160,140,255,.18);
   color:var(--ink-2);font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;
-  cursor:pointer;min-height:38px;
+  cursor:pointer;min-height:38px;min-width:44px;
 }
 .iconbtn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .iconbtn:hover{color:#fff;border-color:rgba(160,140,255,.4)}
@@ -659,3 +659,25 @@ canvas#stage{
   .hangar-foot{margin-top:6px}
   .hangar-head{margin-bottom:8px}
 }
+
+/* ---------- settings ---------- */
+.setrow{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px 2px;border-bottom:1px solid rgba(160,140,255,.14);
+  font-size:13px;font-weight:800;letter-spacing:.04em;color:var(--ink-2);
+}
+.setrow:last-of-type{border-bottom:0;margin-bottom:10px}
+.setrow b{font-family:var(--font-num);font-size:13px;color:#fff;min-width:44px;text-align:right}
+.setrow .btn-ghost{min-width:88px;justify-content:center}
+input[type="range"]#setVolume{
+  -webkit-appearance:none;appearance:none;flex:1;height:26px;background:transparent;cursor:pointer;
+  min-width:90px;
+}
+input[type="range"]#setVolume::-webkit-slider-runnable-track{height:6px;border-radius:99px;background:rgba(255,255,255,.14)}
+input[type="range"]#setVolume::-webkit-slider-thumb{
+  -webkit-appearance:none;appearance:none;width:18px;height:18px;margin-top:-6px;border-radius:50%;
+  background:linear-gradient(135deg,#8ffff5,#a78bfa);box-shadow:0 0 12px rgba(111,242,255,.6);border:0;
+}
+input[type="range"]#setVolume::-moz-range-track{height:6px;border-radius:99px;background:rgba(255,255,255,.14)}
+input[type="range"]#setVolume::-moz-range-thumb{width:18px;height:18px;border:0;border-radius:50%;background:#8ffff5}
+.setrow .btn-ghost.on{border-color:rgba(125,255,176,.5);color:var(--gr)}
