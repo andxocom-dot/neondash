@@ -21,6 +21,7 @@ export class AudioEngine {
     this.musicBus = null;
     this.sfxBus = null;
     this.ducked = false;
+    this.volume = 0.62;   // master volume (0..1), persisted by the settings screen
     this._lastCoin = 0;
   }
 
@@ -31,7 +32,7 @@ export class AudioEngine {
     try {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.62;
+      this.master.gain.value = this.muted ? 0 : this.volume;
       this.master.connect(this.ctx.destination);
 
       const comp = this.ctx.createDynamicsCompressor();
@@ -71,12 +72,22 @@ export class AudioEngine {
 
   setMuted(m) {
     this.muted = !!m;
-    if (this.master) {
-      const g = this.master.gain;
-      const now = this.ctx.currentTime;
-      g.cancelScheduledValues(now);
-      g.setTargetAtTime(this.muted ? 0 : 0.62, now, 0.03);
-    }
+    this.applyGain();
+  }
+
+  /** Master volume 0..1: the settings slider calls this, the value is saved by the game. */
+  setVolume(v) {
+    const n = Math.max(0, Math.min(1, Number(v)));
+    this.volume = Number.isFinite(n) ? n : 0.62;
+    this.applyGain();
+  }
+
+  applyGain() {
+    if (!this.master) return;
+    const g = this.master.gain;
+    const now = this.ctx.currentTime;
+    g.cancelScheduledValues(now);
+    g.setTargetAtTime(this.muted ? 0 : this.volume, now, 0.03);
   }
 
   /** Ads / tab-hidden: keep state, just silence. */

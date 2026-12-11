@@ -5,7 +5,7 @@
 
 import { cg } from "./sdk.js";
 import { audio } from "./audio.js";
-import { t, setLang, getLang, fmt } from "./i18n.js";
+import { t, setLang, getLang, fmt, applyStatic, localeToLang } from "./i18n.js";
 import { SHIPS, shipById, UPGRADES, upgradeById, themeForSector } from "./ships.js";
 import * as store from "./store.js";
 
@@ -22,10 +22,29 @@ const OVERDRIVE_TIME = 6.5;
 const MAX_PARTICLES = 420;
 const MIDGAME_EVERY = 2;
 
+/* Fixed simulation step: physics, spawns and scoring advance at 60 Hz no matter
+   what the display refresh rate is. The renderer interpolates between steps. */
+const STEP = 1 / 60;
+const MAX_STEPS = 8;      // ~7.5 fps floor; below that time is dropped, not stretched
+const FRAME_CLAMP = 0.25; // a tab that was hidden must not fast-forward the run
+const SHAKE_TIME = 0.1;   // screen shake never outlives 100 ms
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, k) => a + (b - a) * k;
-const rand = (a, b) => a + Math.random() * (b - a);
+const rand = (a, b) => a + Math.random() * (b - a); // visual only (particles, fx)
 const pick = (arr) => arr[(Math.random() * arr.length) | 0];
+
+/* Seeded PRNG used for every gameplay decision so a run is reproducible
+   frame-rate to frame-rate (and for automated checks). */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let x = Math.imul(a ^ (a >>> 15), 1 | a);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function rgba(hex, a) {
   const n = parseInt(hex.slice(1), 16);
@@ -46,9 +65,15 @@ class Game {
     this.time = 0;
     this.last = 0;
     this.acc = 0;
+    this.alpha = 0;       // render interpolation factor between fixed steps
+    this.stepCount = 0;   // fixed steps run in the current run
+    this.stepHook = null; // test seam: called with the step index before each step
+    this.fixedSeed = null; // tests pin this for a reproducible run
+    this.rng = mulberry32(0x9e3779b9);
     this.dpr = 1;
     this.W = 1; this.H = 1;
     this.shake = 0;
+    this.shakeT = 0;
     this.hitstop = 0;
     this.flashT = 0;
     this.timeScale = 1;
@@ -113,17 +138,76 @@ class Game {
     };
   }
 
+  /* ---------------- deterministic gameplay rng ----------------
+     Only spawn/pattern decisions use this stream: draw code keeps Math.random,
+     so a 144 Hz frame can never shift the sequence a 60 Hz frame produced. */
+  seedRng(seed) {
+    this.rngSeed = seed >>> 0;
+    this.rng = mulberry32(this.rngSeed);
+  }
+
+  addShake(n) {
+    this.shake = Math.max(this.shake, n);
+    this.shakeT = SHAKE_TIME;
+  }
+
+  gr(a, b) { return a + this.rng() * (b - a); }
+  gpick(arr) { return arr[(this.rng() * arr.length) | 0]; }
+  /** Automated checks pin the seed; live play gets a fresh one per run. */
+  setSeed(seed) { this.fixedSeed = seed >>> 0; }
+
   /* ---------------- boot ---------------- */
+
+  /* CrazyGames device class / locale. Falls back to the stored choice or the
+     browser language when the SDK is slow, then adopts the SDK answer. */
+  applyPlatformPrefs() {
+    const sys = cg.system || {};
+    const dt = sys.deviceType;
+    if (dt) this.app.classList.toggle("is-touch", dt === "mobile" || dt === "tablet");
+    const lang = localeToLang(sys.locale);
+    if (lang && !store.profile().langManual) {
+      if (lang !== getLang()) {
+        setLang(lang);
+        store.setLangPref(lang);
+        this.save = store.profile();
+        if (this.dom && this.dom.soundLabel) this.syncStaticLabels();
+        if (this.state === "hangar") this.buildHangar();
+      }
+    }
+  }
+
+  bootFailed() {
+    if (this.state !== "boot") return;
+    const btn = this.dom && this.dom.btnBootRetry;
+    if (btn) btn.hidden = false;
+    const hint = document.querySelector('.overlay[data-overlay="boot"] .hint');
+    if (hint) hint.textContent = t("bootSlow");
+  }
+
   async boot() {
+    applyStatic(document);
     setLang(this.save.lang);
     audio.setMuted(!this.save.sound);
+    audio.setVolume(this.save.volume);
     this.syncSoundUi();
 
-    const isTouch = window.matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
-    this.app.classList.toggle("is-touch", !!isTouch);
+    // Device class: SDK answer wins once it arrives, this is the instant guess.
+    const coarse = window.matchMedia("(pointer: coarse)").matches;
+    this.app.classList.toggle("is-touch", !!coarse);
 
-    const slow = new Promise((r) => setTimeout(r, 2600));
-    await Promise.race([cg.init(), slow]);
+    // Never hold the title hostage to the SDK handshake (reviewers see <1.5s).
+    this._bootRetryT = setTimeout(() => this.bootFailed(), 4500);
+    window.addEventListener("error", () => this.bootFailed());
+
+    cg.loadingStart();
+    const handshake = cg.init()
+      .then((ok) => {
+        if (ok) this.applyPlatformPrefs();
+        return ok;
+      })
+      .catch(() => false);
+    await Promise.race([handshake, sleep(900)]);
+
     // CrazyGames platform mute must silence the game too.
     this.platformMuted = cg.isMuted();
     audio.setMuted(this.platformMuted || !store.profile().sound);
@@ -131,11 +215,9 @@ class Game {
       this.platformMuted = !!m;
       audio.setMuted(this.platformMuted || !store.profile().sound);
     });
-    cg.loadingStart();
 
-    // Let the SDK register the loading state, then open the title.
-    await new Promise((r) => setTimeout(r, 380));
     cg.loadingStop();
+    clearTimeout(this._bootRetryT);
     this.showTitle();
   }
 
@@ -148,7 +230,7 @@ class Game {
       "overVerdict", "overSub", "overScore", "overBest", "overSector", "overCombo", "overCoins",
       "overDist", "adzone", "btnRevive", "reviveLabel", "btnDouble", "doubleLabel", "adnote",
       "btnRetry", "btnOverHangar", "btnHome", "hangarCoins", "shipGrid", "upgList",
-      "btnHangarPlay", "btnHangarBack", "toast", "hintbar",
+      "btnHangarPlay", "btnHangarBack", "toast", "hintbar", "btnHowBack", "btnBootRetry",
     ];
     this.dom = {};
     for (const id of ids) this.dom[id] = $(id);
@@ -160,11 +242,8 @@ class Game {
     const click = (id, fn) => this.dom[id] && this.dom[id].addEventListener("click", (e) => { e.preventDefault(); fn(e); });
     click("btnPlay", () => this.startRun());
     click("btnHangar", () => this.openHangar());
-    click("btnHow", () => {
-      const lg = this.dom.legend;
-      lg.hidden = !lg.hidden;
-      audio.sfx("ui");
-    });
+    click("btnHow", () => this.openControls());
+    click("btnHowBack", () => this.closeControls());
     click("btnResume", () => this.resume());
     click("btnQuit", () => this.quitToTitle());
     click("btnPause", () => (this.state === "play" ? this.pause() : this.resume()));
@@ -179,6 +258,7 @@ class Game {
     click("btnSound2", () => this.toggleSound());
     click("btnPauseSound", () => this.toggleSound());
     click("btnDash", (e) => { e.stopPropagation(); this.dash(); });
+    click("btnBootRetry", () => location.reload());
 
     this.dom.langSeg.querySelectorAll("button").forEach((b) => {
       b.addEventListener("click", () => this.changeLang(b.dataset.lang));
@@ -186,8 +266,26 @@ class Game {
 
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && this.state === "play") this.pause();
+      else if (!document.hidden && this.state === "play") this.requestWakeLock();
     });
     window.addEventListener("blur", () => { if (this.state === "play") this.pause(); });
+  }
+
+  /* ---------------- controls panel ---------------- */
+  openControls() {
+    if (this.state === "play" || this.state === "boot") return;
+    this.returnPanel = this.state === "controls" ? this.returnPanel : this.state;
+    this.state = "controls";
+    this.app.dataset.panel = "controls";
+    for (const p of this.panels) p.classList.toggle("show", p.dataset.overlay === "controls");
+    audio.sfx("ui");
+  }
+
+  closeControls() {
+    const back = this.returnPanel || "title";
+    audio.sfx("ui");
+    if (back === "hangar") { this.openHangar(); return; }
+    this.showTitle();
   }
 
   changeLang(lang) {
@@ -220,6 +318,19 @@ class Game {
     const w2 = document.querySelector("#icoSound .wave2");
     if (w1 && w2) { w1.style.opacity = on ? 1 : 0.15; w2.style.opacity = on ? 1 : 0.15; }
     document.querySelectorAll("#langSeg button").forEach((b) => b.classList.toggle("on", b.dataset.lang === getLang()));
+  }
+
+  /* ---------------- screen wake lock ---------------- */
+  async requestWakeLock() {
+    try {
+      if (!("wakeLock" in navigator) || this._wake) return;
+      this._wake = await navigator.wakeLock.request("screen");
+      this._wake.addEventListener("release", () => { this._wake = null; });
+    } catch (e) { this._wake = null; /* unsupported or denied: keep playing */ }
+  }
+
+  releaseWakeLock() {
+    try { if (this._wake) { this._wake.release(); this._wake = null; } } catch (e) {}
   }
 
   syncStaticLabels() {
@@ -261,9 +372,18 @@ class Game {
     cg.gameplayStart();
     audio.startMusic();
     this.showHint();
+    this.requestWakeLock();
   }
 
   resetRun() {
+    // A run owns its own timeline: nothing from the title screen or a past run
+    // may leak into physics, spawn pacing or the fixed-step counter.
+    this.time = 0;
+    this.acc = 0;
+    this.alpha = 0;
+    this.pDist = 0;
+    this.rDist = 0;
+    this._coinTextAt = 0;
     this.player = this.freshPlayer();
     const upg = store.profile().upg;
     this.player.shield = upg.shield || 0;
@@ -291,8 +411,9 @@ class Game {
     this.overdriveActive = false;
     this.overdriveT = 0;
     this.readyT = 0;
-    this.spawnT = rand(0.65, 0.82);
-    this.powerupT = rand(6, 9);
+    this.seedRng(this.fixedSeed != null ? this.fixedSeed : (Math.random() * 4294967296) >>> 0);
+    this.spawnT = this.gr(0.65, 0.82);
+    this.powerupT = this.gr(6, 9);
     this.patternCount = 0;
     this.prevFree = [0, 1, 2];
     this.prevLastDz = 0;
@@ -303,6 +424,8 @@ class Game {
     this.coinsBanked = 0;
     this.hitstop = 0;
     this.shake = 0;
+    this.shakeT = 0;
+    this.stepCount = 0;
     this.timeScale = 1;
     this.slowmo = 0;
     this.tilt = 0;
@@ -316,9 +439,10 @@ class Game {
     this.hideHint();
     this.deathReason = reason || "gate";
     this.state = "over";
+    this.releaseWakeLock();
     cg.gameplayStop();
     this.stopWorldAudio();
-    this.shake = 26;
+    this.addShake(26);
     this.hitstop = 0;
     this.flashT = 0.38;
     this.app.classList.add("is-hit");
@@ -368,6 +492,7 @@ class Game {
       cg.gameplayStop();
     }
     this.stopWorldAudio();
+    this.releaseWakeLock();
     this.showTitle();
   }
 
@@ -458,6 +583,7 @@ class Game {
     cg.gameplayStart();
     audio.startMusic();
     this.showHint();
+    this.requestWakeLock();
     this.toast(t("overRevived"), "good");
   }
 
@@ -471,6 +597,7 @@ class Game {
     this.dom.pauseSector.textContent = String(this.sector);
     this.dom.pauseCoins.textContent = fmt(this.coinsRun);
     this.hideHint();
+    this.releaseWakeLock();
     this.showPanelOnly("pause");
   }
 
@@ -479,6 +606,7 @@ class Game {
     audio.duck(false);
     cg.gameplayStart();
     this.setPanel("play");
+    this.requestWakeLock();
   }
 
   /* ---------------- hangar ---------------- */
@@ -592,7 +720,7 @@ class Game {
     store.spendCoins(cost);
     store.setUpgrade(up.id, lvl + 1);
     audio.sfx("buy");
-    this.toast(t("upgradeBought") + " · Lv" + (lvl + 1), "good");
+    this.toast(t("upgradeBought") + " · " + t("level") + " " + (lvl + 1), "good");
     this.buildHangar();
   }
 
@@ -610,8 +738,8 @@ class Game {
     const keymap = {
       ArrowLeft: () => this.moveLane(-1), KeyA: () => this.moveLane(-1),
       ArrowRight: () => this.moveLane(1), KeyD: () => this.moveLane(1),
-      Space: () => this.dash(), KeyW: () => this.dash(), ArrowUp: () => this.dash(),
-      KeyP: () => this.togglePause(), Escape: () => this.togglePause(),
+      Space: () => this.primary(), KeyW: () => this.dash(), ArrowUp: () => this.dash(),
+      KeyP: () => this.togglePause(),
       Enter: () => {
         if (this.state === "title") this.startRun();
         else if (this.state === "over") this.retry();
@@ -625,6 +753,10 @@ class Game {
       audio.unlock();
       fn();
     });
+    // One shared first-input unlock: AudioContext may start suspended.
+    const unlockOnce = () => { audio.unlock(); window.removeEventListener("pointerdown", unlockOnce); window.removeEventListener("keydown", unlockOnce); };
+    window.addEventListener("pointerdown", unlockOnce);
+    window.addEventListener("keydown", unlockOnce);
 
     /* pointer: swipe / tap */
     let startX = 0, startY = 0, lastX = 0, lastY = 0, moved = false, consumed = 0, active = false;
@@ -683,6 +815,13 @@ class Game {
     else if (this.state === "pause") this.resume();
   }
 
+  /** Space / tap: dash while running, and also the universal "continue" key. */
+  primary() {
+    if (this.state === "play") this.dash();
+    else if (this.state === "over") this.retry();
+    else if (this.state === "pause") this.resume();
+  }
+
   moveLane(dir) {
     if (this.state !== "play") return;
     const p = this.player;
@@ -719,8 +858,8 @@ class Game {
     this.readyT = 0;
     this.gauge = 100;
     audio.sfx("overdrive");
-    this.banner = { text: t("overdriveOn"), sub: "x2 SCORE", life: 1.8, max: 1.8, color: "#ff5fa2" };
-    this.shake = 12;
+    this.banner = { text: t("overdriveOn"), sub: t("scoreX2"), life: 1.8, max: 1.8, color: "#ff5fa2" };
+    this.addShake(12);
     this.addChargeFx(30);
   }
 
@@ -734,7 +873,7 @@ class Game {
      - the opening two waves never block the lane the player starts in. */
   spawnGap() {
     const base = Math.max(0.50, 1.18 - (this.sector - 1) * 0.115);
-    return base * rand(0.94, 1.06);
+    return base * this.gr(0.94, 1.06);
   }
 
   speedNow() {
@@ -743,13 +882,14 @@ class Game {
 
   mkObs(type, lane, dz = 0) {
     lane = clamp(Math.round(lane), 0, 2);
-    const o = { type, lane, z: SPAWN_Z + dz, hit: false, passed: false, seed: Math.random() * 10 };
+    const o = { type, lane, z: SPAWN_Z + dz, pz: SPAWN_Z + dz, hit: false, passed: false, seed: this.rng() * 10 };
     if (type === "gate2") o.lanes = [lane, lane + 1];
     if (type === "sweeper") {
       o.lanePos = lane;
+      o.pLane = lane;
       o.dir = lane === 2 ? -1 : 1;
-      o.sweepSpeed = clamp(rand(0.72, 0.96) + (this.sector - 1) * 0.02, 0.72, 1.18);
-      o.left = Math.random() < 0.6;
+      o.sweepSpeed = clamp(this.gr(0.72, 0.96) + (this.sector - 1) * 0.02, 0.72, 1.18);
+      o.left = this.rng() < 0.6;
     }
     return o;
   }
@@ -856,7 +996,7 @@ class Game {
   pickPattern(pool) {
     let total = 0;
     for (const p of pool) total += p.w;
-    let roll = Math.random() * total;
+    let roll = this.rng() * total;
     for (const p of pool) {
       roll -= p.w;
       if (roll <= 0) return p;
@@ -865,11 +1005,11 @@ class Game {
   }
 
   buildWave(id) {
-    const laneAny = () => (Math.random() * 3) | 0;
-    const otherLane = (l) => (l + 1 + ((Math.random() * 2) | 0)) % 3;
-    const gateStart = () => (Math.random() < 0.5 ? 0 : 1);
+    const laneAny = () => (this.rng() * 3) | 0;
+    const otherLane = (l) => (l + 1 + ((this.rng() * 2) | 0)) % 3;
+    const gateStart = () => (this.rng() < 0.5 ? 0 : 1);
     /* a second step is placed in time, not distance, so it stays dodgeable at every speed */
-    const stagger = () => this.speedNow() * rand(0.40, 0.46);
+    const stagger = () => this.speedNow() * this.gr(0.40, 0.46);
     switch (id) {
       case "gate1":
         return { obs: [this.mkObs("gate1", laneAny())] };
@@ -892,13 +1032,13 @@ class Game {
         return { obs: [this.mkObs("gate2", a), this.mkObs("gate2", a === 0 ? 1 : 0, stagger())] };
       }
       case "sweeper":
-        return { obs: [this.mkObs("sweeper", Math.random() < 0.5 ? 0 : 2)] };
+        return { obs: [this.mkObs("sweeper", this.rng() < 0.5 ? 0 : 2)] };
       case "gauntlet": {
         const first = laneAny();
         return { obs: [this.mkObs("gate1", first), this.mkObs("gate1", otherLane(first), stagger())] };
       }
       case "sweepergate": {
-        const sw = this.mkObs("sweeper", Math.random() < 0.5 ? 0 : 2);
+        const sw = this.mkObs("sweeper", this.rng() < 0.5 ? 0 : 2);
         return { obs: [sw, this.mkObs("gate1", laneAny(), stagger())] };
       }
       case "tactical": {
@@ -911,7 +1051,7 @@ class Game {
         return { obs: [this.mkObs("barrier", b), this.mkObs("barrier", otherLane(b))] };
       }
       case "sweeperbeam": {
-        const sw = this.mkObs("sweeper", Math.random() < 0.5 ? 0 : 2);
+        const sw = this.mkObs("sweeper", this.rng() < 0.5 ? 0 : 2);
         return { obs: [sw, this.mkObs("beam", (laneAny() + 1) % 3, stagger())] };
       }
       default:
@@ -960,34 +1100,61 @@ class Game {
     /* coin line: only in a lane that is open for the whole wave (or, for waves that
        close every lane at some step, past the last step) so it never leads into a gate */
     const inter = wave.segs.reduce((acc, seg) => acc.filter((l) => seg.free.includes(l)), [0, 1, 2]);
-    const coinLane = inter.length ? pick(inter) : (free.length ? pick(free) : (last.dash.length ? pick(last.dash) : 1));
-    const coinLead = (inter.length ? rand(90, 260) : this.prevLastDz + rand(90, 260));
-    if (Math.random() < 0.85) {
-      const n = 3 + ((Math.random() * 3) | 0);
+    const coinLane = inter.length ? this.gpick(inter) : (free.length ? this.gpick(free) : (last.dash.length ? this.gpick(last.dash) : 1));
+    const coinLead = (inter.length ? this.gr(90, 260) : this.prevLastDz + this.gr(90, 260));
+    if (this.rng() < 0.85) {
+      const n = 3 + ((this.rng() * 3) | 0);
       for (let i = 0; i < n; i++) {
-        this.coins.push({ lane: coinLane, z: SPAWN_Z + coinLead + i * 95, taken: false, seed: Math.random() * 6 });
+        this.coins.push({ lane: coinLane, z: SPAWN_Z + coinLead + i * 95, pz: SPAWN_Z + coinLead + i * 95, taken: false, seed: this.rng() * 6 });
       }
     }
 
     /* powerup */
     this.powerupT -= 1;
     if (this.powerupT <= 0) {
-      this.powerupT = rand(7, 12);
-      const kindP = pick(["shield", "magnet", "over"]);
-      this.powerups.push({ kind: kindP, lane: coinLane, z: SPAWN_Z + coinLead + 240 + rand(0, 120), taken: false, seed: Math.random() * 6 });
+      this.powerupT = this.gr(7, 12);
+      const kindP = this.gpick(["shield", "magnet", "over"]);
+      const pz = SPAWN_Z + coinLead + 240 + this.gr(0, 120);
+      this.powerups.push({ kind: kindP, lane: coinLane, z: pz, pz, taken: false, seed: this.rng() * 6 });
     }
 
     this.spawnT = this.spawnGap();
   }
 
   /* ---------------- update ---------------- */
-  update(dt) {
+  /** Frame entry: bank real time, run whole fixed steps, keep the remainder. */
+  update(frameDt) {
+    this.acc += clamp(frameDt, 0, FRAME_CLAMP);
+    let steps = 0;
+    while (this.acc >= STEP && steps < MAX_STEPS) {
+      if (this.stepHook) this.stepHook(this.stepCount);
+      this.snapshotRender();
+      this.step(STEP);
+      this.stepCount++;
+      this.acc -= STEP;
+      steps++;
+    }
+    if (steps >= MAX_STEPS) this.acc = Math.min(this.acc, STEP);
+    this.alpha = clamp(this.acc / STEP, 0, 1);
+  }
+
+  /** Where each moving thing was one step ago, for render interpolation. */
+  snapshotRender() {
+    this.pDist = this.distance;
+    this.player.pLane = this.player.lanePos;
+    for (const o of this.obstacles) { o.pz = o.z; if (o.type === "sweeper") o.pLane = o.lanePos; }
+    for (const c of this.coins) c.pz = c.z;
+    for (const u of this.powerups) u.pz = u.z;
+  }
+
+  /** One fixed simulation step (1/60 s). Everything gameplay lives here. */
+  step(dt) {
     this.time += dt;
     if (this.banner) {
       this.banner.life -= dt;
       if (this.banner.life <= 0) this.banner = null;
     }
-    if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 60);
+    if (this.shakeT > 0) this.shakeT = Math.max(0, this.shakeT - dt);
     if (this.flashT > 0) this.flashT = Math.max(0, this.flashT - dt);
     if (this.hitstop > 0) { this.hitstop -= dt; this.updateParticles(dt * 0.35); return; }
 
@@ -999,6 +1166,17 @@ class Game {
     this.updateParticles(wdt);
     this.updateTexts(wdt);
     this.displayScore = lerp(this.displayScore, this.score, 1 - Math.pow(0.001, dt));
+  }
+
+  /* Interpolated render accessors (alpha in [0,1)). */
+  zr(o) {
+    if (o.pz == null) return o.z;
+    return o.pz + (o.z - o.pz) * this.alpha;
+  }
+  laneR(o) {
+    const cur = o.lanePos != null ? o.lanePos : o.lane;
+    if (o.pLane == null) return cur;
+    return o.pLane + (cur - o.pLane) * this.alpha;
   }
 
   updatePlay(dt) {
@@ -1014,7 +1192,7 @@ class Game {
       audio.sfx("sector");
       this.banner = { text: t("newSector") + " " + this.sector, sub: this.theme.name, life: 1.7, max: 1.7, color: this.theme.edge };
       this.addScore(120 * this.sector * (this.overdriveActive ? 2 : 1), null, null);
-      this.shake = 6;
+      this.addShake(6);
     }
 
     const targetSpeed = Math.min(SPEED_CAP, BASE_SPEED + (this.sector - 1) * SPEED_PER_SECTOR + (this.sectorT / SECTOR_TIME) * 55);
@@ -1158,7 +1336,7 @@ class Game {
       audio.sfx("shield");
       this.burst(this.px(o.lane, o.z), this.py(o.z) - 20, 22, "#7dffb0", 0.9);
       this.addText(this.px(o.lane, o.z), this.py(o.z) - 46, t("shieldBreak"), "#7dffb0", 15);
-      this.shake = 10;
+      this.addShake(10);
       this.hitstop = 0.06;
       return;
     }
@@ -1172,7 +1350,7 @@ class Game {
     audio.sfx("shield");
     this.burst(this.px(o.lane, o.z), this.py(o.z) - 20, 26, this.theme.gate, 1.1);
     this.addScore(60 * this.mult, this.px(o.lane, o.z), this.py(o.z) - 40, false, "+" + 60 * this.mult);
-    this.shake = Math.max(this.shake, 6);
+    this.addShake(6);
   }
 
   nearMiss(o) {
@@ -1189,7 +1367,7 @@ class Game {
     this.addScore(gained, this.px(p.lanePos, 0) + rand(-24, 24), this.base - this.laneW * 0.62, false, "+" + gained);
     this.gauge = clamp(this.gauge + 4.5 * this.chargeRate, 0, 100);
     audio.sfx("near");
-    this.shake = Math.max(this.shake, 3);
+    this.addShake(3);
   }
 
   collectCoin(c, viaMagnet) {
@@ -1610,10 +1788,11 @@ class Game {
   draw() {
     const ctx = this.ctx;
     const theme = this.theme || themeForSector(this.sector);
+    this.rDist = this.pDist == null ? this.distance : this.pDist + (this.distance - this.pDist) * this.alpha;
     ctx.fillStyle = "#04030a";
     ctx.fillRect(0, 0, this.W, this.H);
     ctx.save();
-    const sh = Math.min(this.shake, 7);
+    const sh = this.shakeT > 0 ? Math.min(this.shake, 7) * (this.shakeT / SHAKE_TIME) : 0;
     if (sh > 0.3) ctx.translate(rand(-sh, sh), rand(-sh, sh));
 
     this.drawBackdrop(theme);
@@ -1621,9 +1800,9 @@ class Game {
     this.drawTrack(theme);
 
     const items = [];
-    for (const o of this.obstacles) items.push({ z: o.z, kind: "o", ref: o });
-    for (const c of this.coins) items.push({ z: c.z, kind: "c", ref: c });
-    for (const u of this.powerups) items.push({ z: u.z, kind: "p", ref: u });
+    for (const o of this.obstacles) items.push({ z: this.zr(o), kind: "o", ref: o });
+    for (const c of this.coins) items.push({ z: this.zr(c), kind: "c", ref: c });
+    for (const u of this.powerups) items.push({ z: this.zr(u), kind: "p", ref: u });
     items.sort((a, b) => b.z - a.z);
     for (const it of items) {
       if (it.z > SPAWN_Z + 120) continue;
@@ -1671,7 +1850,7 @@ class Game {
   drawGroundGrid(theme) {
     const ctx = this.ctx;
     const gap = 170;
-    const off = this.distance % gap;
+    const off = (this.rDist == null ? this.distance : this.rDist) % gap;
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, this.horizon, this.W, this.H - this.horizon);
@@ -1744,7 +1923,7 @@ class Game {
 
     /* lane dividers: dashed light strips that flow toward the player */
     const gap = 130;
-    const off = this.distance % gap;
+    const off = (this.rDist == null ? this.distance : this.rDist) % gap;
     ctx.save();
     ctx.lineCap = "butt";
     for (const lx of [0.5, 1.5]) {
@@ -1784,7 +1963,7 @@ class Game {
     /* edge light posts: depth + speed cue */
     ctx.save();
     const postGap = 520;
-    const poff = this.distance % postGap;
+    const poff = (this.rDist == null ? this.distance : this.rDist) % postGap;
     for (let i = 0; i < 8; i++) {
       const z = i * postGap + (postGap - poff);
       if (z > zFar || z < 0) continue;
@@ -1820,7 +1999,7 @@ class Game {
 
   drawObstacle(o, theme) {
     const ctx = this.ctx;
-    const z = o.z;
+    const z = this.zr(o);
     const p = this.sc(z);
     if (p < 0.035) return;
     const y = this.py(z);
@@ -2036,7 +2215,7 @@ class Game {
     }
 
     if (o.type === "sweeper") {
-      const x = this.px(o.lanePos, z);
+      const x = this.px(this.laneR(o), z);
       const h = this.H * 0.14 * p;
       const rad = this.laneW * 0.27 * p;
       const yy = y - h;
@@ -2093,14 +2272,15 @@ class Game {
 
   drawCoin(c, theme) {
     const ctx = this.ctx;
-    const p = this.sc(c.z);
+    const cz = this.zr(c);
+    const p = this.sc(cz);
     if (p < 0.05) return;
-    const x = this.px(c.lane, c.z);
-    const y = this.py(c.z) - this.H * 0.035 * p;
+    const x = this.px(c.lane, cz);
+    const y = this.py(cz) - this.H * 0.035 * p;
     const r = this.laneW * 0.105 * p;
     const spin = this.time * 2.4 + c.seed;
     const w = Math.abs(Math.cos(spin)) * r + r * 0.22;
-    const fade = clamp((SPAWN_Z - c.z) / 220, 0, 1);
+    const fade = clamp((SPAWN_Z - cz) / 220, 0, 1);
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.translate(x, y);
@@ -2124,14 +2304,15 @@ class Game {
 
   drawPowerup(u, theme) {
     const ctx = this.ctx;
-    const p = this.sc(u.z);
+    const uz = this.zr(u);
+    const p = this.sc(uz);
     if (p < 0.05) return;
-    const x = this.px(u.lane, u.z);
+    const x = this.px(u.lane, uz);
     const bob = Math.sin(this.time * 3 + u.seed) * this.H * 0.008 * p;
-    const y = this.py(u.z) - this.H * 0.055 * p + bob;
+    const y = this.py(uz) - this.H * 0.055 * p + bob;
     const r = this.laneW * 0.16 * p;
     const color = u.kind === "shield" ? "#7dffb0" : u.kind === "magnet" ? "#6ff2ff" : "#ff5fa2";
-    const fade = clamp((SPAWN_Z - u.z) / 220, 0, 1);
+    const fade = clamp((SPAWN_Z - uz) / 220, 0, 1);
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.translate(x, y);
@@ -2204,11 +2385,12 @@ class Game {
     const ctx = this.ctx;
     const p = this.player;
     const skin = shipById(store.profile().ship);
-    const x = this.px(p.lanePos, 0);
+    const lp = this.laneR(p);
+    const x = this.px(lp, 0);
     const y0 = this.base - this.laneW * 0.3 + this.laneW * 0.26;
     const len = this.laneW * (this.overdriveActive ? 0.95 : 0.62);
     const w0 = this.laneW * 0.10;
-    const lag = (p.lane - p.lanePos) * this.laneW * 0.85;
+    const lag = (p.lane - lp) * this.laneW * 0.85;
     const col = this.overdriveActive ? "#ff8fc0" : skin.trail;
     const g = ctx.createLinearGradient(0, y0, 0, y0 + len);
     g.addColorStop(0, rgba(col, this.overdriveActive ? 0.55 : 0.34));
@@ -2231,7 +2413,7 @@ class Game {
     const ctx = this.ctx;
     const p = this.player;
     const skin = shipById(store.profile().ship);
-    const x = this.px(p.lanePos, 0);
+    const x = this.px(this.laneR(p), 0);
     const y = this.base - this.laneW * 0.3 + Math.sin(p.bob) * 2;
     const k = this.laneW * 0.40;
     const phasing = p.phaseT > 0;
@@ -2427,7 +2609,9 @@ class Game {
     const bar = this.dom.hintbar;
     if (!bar) return;
     const touch = this.app.classList.contains("is-touch");
-    bar.textContent = touch ? `${t("hintMove")} · ${t("hintDash")}` : "A / D  or  ← →  move   ·   SPACE  phase dash";
+    bar.textContent = touch
+      ? `${t("hintMove")} · ${t("hintPauseKey")}`
+      : `${t("ctlHintDeskMove")} · ${t("ctlHintDeskDash")} · ${t("hintPauseKey")}`;
     bar.classList.add("on");
     clearTimeout(this._hintT);
     this._hintT = setTimeout(() => bar.classList.remove("on"), 4600);
@@ -2467,7 +2651,7 @@ class Game {
     if (!this.last) this.last = ts;
     let dt = (ts - this.last) / 1000;
     this.last = ts;
-    dt = clamp(dt, 0, 0.05);
+    dt = clamp(dt, 0, FRAME_CLAMP);
 
     if (this.state !== "pause" && this.state !== "boot" && this.state !== "hangar" && this.state !== "ad") {
       this.update(dt);
@@ -2475,7 +2659,7 @@ class Game {
       this.updateParticles(dt);
       this.updateTexts(dt);
       this.time += dt;
-      this.shake = Math.max(0, this.shake - dt * 60);
+      this.shakeT = Math.max(0, this.shakeT - dt);
     }
 
     if (this.state === "title" || this.state === "boot") {

@@ -23,6 +23,8 @@ FILES = [
     "src/sdk.js",
     "src/audio.js",
     "src/i18n.js",
+    "src/locales/en.js",
+    "src/locales/ko.js",
     "src/ships.js",
     "src/store.js",
 ]
