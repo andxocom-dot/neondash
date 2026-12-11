@@ -294,6 +294,9 @@ export class AudioEngine {
       case "sector":
         [0, 0.09, 0.18, 0.3].forEach((d, i) => this.tone({ freq: mtof(69 + i * 3), t: t + d, dur: 0.3, type: "triangle", gain: 0.05, cutoff: 5000, release: 0.25 }));
         break;
+      case "combo":
+        [0, 0.05].forEach((d, i) => this.tone({ freq: mtof(76 + i * 5), t: t + d, dur: 0.09, type: "square", gain: 0.035, cutoff: 7000, release: 0.04 }));
+        break;
       case "pause":
         this.tone({ freq: 620, glideTo: 300, t, dur: 0.16, type: "triangle", gain: 0.06, cutoff: 2600, release: 0.08 });
         break;

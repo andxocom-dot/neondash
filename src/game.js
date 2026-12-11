@@ -1743,7 +1743,9 @@ class Game {
     if (d > 1.45 || d < 0.45) return;
     if (p.phaseT > 0) return;
     this.combo += 1;
+    const prevMult = this.mult;
     this.mult = Math.min(8, 1 + Math.floor(this.combo / 3));
+    if (this.mult > prevMult) audio.sfx("combo");
     this.comboT = 3.2;
     const gained = Math.round(12 * this.mult * this.scoreX());
     this.addText(this.px(p.lanePos, 0) + rand(-14, 14), this.base - this.laneW * 1.06, t("nearMiss"), this.theme.edge, 14);
@@ -1758,7 +1760,9 @@ class Game {
     this.coinsRun += val;
     if (this.tutorial && this.tutorial.step === 1) this.tutorial.coins += 1;
     this.combo += 1;
+    const prevMult = this.mult;
     this.mult = Math.min(8, 1 + Math.floor(this.combo / 3));
+    if (this.mult > prevMult) audio.sfx("combo");
     this.comboT = 3.2;
     const gained = Math.round(10 * this.mult * this.scoreX());
     const now = this.time;
