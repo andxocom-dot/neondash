@@ -67,6 +67,8 @@ class Game {
     this.acc = 0;
     this.alpha = 0;       // render interpolation factor between fixed steps
     this.stepCount = 0;   // fixed steps run in the current run
+    this.tutorial = null; // onboarding script (first run only)
+    this.tutorialEnabled = true;
     this.stepHook = null; // test seam: called with the step index before each step
     this.fixedSeed = null; // tests pin this for a reproducible run
     this.rng = mulberry32(0x9e3779b9);
@@ -231,6 +233,8 @@ class Game {
       "overDist", "adzone", "btnRevive", "reviveLabel", "btnDouble", "doubleLabel", "adnote",
       "btnRetry", "btnOverHangar", "btnHome", "hangarCoins", "shipGrid", "upgList",
       "btnHangarPlay", "btnHangarBack", "toast", "hintbar", "btnHowBack", "btnBootRetry",
+      "btnSkip", "btnTut", "tutCard", "tutText", "tutIco", "ctrlHint",
+      "titleGoal", "titleGoalName", "titleGoalBar", "titleGoalNote",
     ];
     this.dom = {};
     for (const id of ids) this.dom[id] = $(id);
@@ -259,6 +263,18 @@ class Game {
     click("btnPauseSound", () => this.toggleSound());
     click("btnDash", (e) => { e.stopPropagation(); this.dash(); });
     click("btnBootRetry", () => location.reload());
+    click("btnSkip", () => this.endTutorial(false));
+    click("btnTut", () => this.toggleTutorial());
+
+    /* The whole result screen is a retry button (buttons keep their own jobs). */
+    this.panels.filter((p) => p.dataset.overlay === "over").forEach((p) => {
+      p.addEventListener("click", (e) => {
+        if (this.state !== "over") return;
+        if (e.target.closest("button, .adzone")) return;
+        if (performance.now() - (this.overShownAt || 0) < 350) return;
+        this.retry();
+      });
+    });
 
     this.dom.langSeg.querySelectorAll("button").forEach((b) => {
       b.addEventListener("click", () => this.changeLang(b.dataset.lang));
@@ -286,6 +302,168 @@ class Game {
     audio.sfx("ui");
     if (back === "hangar") { this.openHangar(); return; }
     this.showTitle();
+  }
+
+  /* ---------------- next unlock goal ---------------- */
+  nextGoal() {
+    const prof = store.profile();
+    const options = [];
+    for (const up of UPGRADES) {
+      const lvl = prof.upg[up.id] || 0;
+      if (lvl < up.max) options.push({ nameKey: up.nameKey, label: `${t(up.nameKey)} · ${t("level")} ${lvl + 1}`, cost: up.cost(lvl) });
+    }
+    for (const ship of SHIPS) {
+      if (!prof.owned.includes(ship.id)) options.push({ label: ship.name, cost: ship.price });
+    }
+    if (!options.length) return null;
+    options.sort((a, b) => a.cost - b.cost);
+    const next = options[0];
+    return { label: next.label, cost: next.cost, have: prof.coins, left: Math.max(0, next.cost - prof.coins) };
+  }
+
+  /** Title chip: the cheapest next unlock and how far the coin bank is from it. */
+  renderGoal() {
+    const box = this.dom.titleGoal;
+    if (!box) return;
+    const g = this.nextGoal();
+    if (!g) {
+      box.hidden = false;
+      this.dom.titleGoalName.textContent = t("allMaxed");
+      this.dom.titleGoalBar.style.width = "100%";
+      this.dom.titleGoalNote.textContent = "";
+      return;
+    }
+    box.hidden = false;
+    this.dom.titleGoalName.textContent = `${g.label} · ◈ ${fmt(g.cost)}`;
+    this.dom.titleGoalBar.style.width = Math.min(100, Math.round((g.have / Math.max(1, g.cost)) * 100)) + "%";
+    this.dom.titleGoalNote.textContent = g.left > 0 ? t("coinsLeft", { n: fmt(g.left) }) : t("goalReady");
+  }
+
+  /* ---------------- onboarding ---------------- */
+  shouldTutorial() {
+    return this.tutorialEnabled !== false && !store.profile().tutDone;
+  }
+
+  syncTutorialToggle() {
+    const btn = this.dom.btnTut;
+    if (!btn) return;
+    const on = !store.profile().tutDone;
+    btn.textContent = `${t("ctlTutorial")}: ${on ? t("on") : t("off")}`;
+    btn.classList.toggle("on", on);
+  }
+
+  toggleTutorial() {
+    const on = !!store.profile().tutDone; // currently off -> turn on
+    store.setTutorialPref(on);
+    this.syncTutorialToggle();
+    audio.sfx("ui");
+    this.toast(`${t("ctlTutorial")}: ${on ? t("on") : t("off")}`, "good");
+  }
+
+  showTutCard(icon, text) {
+    if (!this.dom.tutCard) return;
+    this.dom.tutIco.textContent = icon;
+    this.dom.tutText.textContent = text;
+    this.dom.tutCard.classList.add("on");
+  }
+
+  hideTutCard() {
+    if (this.dom.tutCard) this.dom.tutCard.classList.remove("on");
+  }
+
+  showCtrlHint(seconds) {
+    const el = this.dom.ctrlHint;
+    if (!el) return;
+    el.classList.add("on");
+    clearTimeout(this._ctrlT);
+    if (seconds) this._ctrlT = setTimeout(() => el.classList.remove("on"), seconds * 1000);
+  }
+
+  hideCtrlHint() {
+    if (this.dom.ctrlHint) this.dom.ctrlHint.classList.remove("on");
+    clearTimeout(this._ctrlT);
+  }
+
+  spawnTutorialCoins(lane, z, n) {
+    for (let i = 0; i < n; i++) {
+      const cz = z + i * 92;
+      this.coins.push({ lane, z: cz, pz: cz, taken: false, seed: 1 + i });
+    }
+  }
+
+  startTutorial() {
+    this.app.classList.add("tutoring");
+    this.tutorial = { step: -1, stepT: 0, coins: 0, coinsNeed: 0, lane0: this.player.lane, barrier: null, dashUsed: false };
+    this.player.invulnT = 0.3;
+    this.showCtrlHint(0);   // stays up for the whole tutorial
+    this.setTutorialStep(0);
+  }
+
+  setTutorialStep(i) {
+    const tut = this.tutorial;
+    if (!tut) return;
+    tut.step = i;
+    tut.stepT = 0;
+    const touch = this.app.classList.contains("is-touch");
+    if (i === 0) {
+      /* one harmless gate in a neighbouring lane + coins in the player's lane:
+         what to dodge and what to grab, shown with real objects */
+      const other = this.player.lane === 0 ? 2 : 0;
+      const gate = this.mkObs("gate1", other, 1050 - SPAWN_Z);
+      gate.tut = true;
+      this.obstacles.push(gate);
+      this.spawnTutorialCoins(this.player.lane, 760, 4);
+      this.showTutCard("⇄", t(touch ? "tutMove" : "tutMoveDesk"));
+    } else if (i === 1) {
+      this.spawnTutorialCoins(this.player.lane, 620, 5);
+      tut.coins = 0;
+      tut.coinsNeed = 5;
+      this.showTutCard("◈", t(touch ? "tutCoin" : "tutCoinDesk"));
+    } else if (i === 2) {
+      const barrier = this.mkObs("barrier", this.player.lane, 1100 - SPAWN_Z);
+      barrier.tut = true;
+      tut.barrier = barrier;
+      this.obstacles.push(barrier);
+      this.showTutCard("⚡", t(touch ? "tutDash" : "tutDashDesk"));
+    } else {
+      this.endTutorial(true);
+    }
+  }
+
+  updateTutorial(dt) {
+    const tut = this.tutorial;
+    if (!tut) return;
+    tut.stepT += dt;
+    this.player.invulnT = Math.max(this.player.invulnT, 0.25); // can't die while learning
+    if (tut.step === 0 && (this.player.lane !== tut.lane0 || tut.stepT >= 4.5)) this.setTutorialStep(1);
+    else if (tut.step === 1 && (tut.coins >= tut.coinsNeed || tut.stepT >= 4.5)) this.setTutorialStep(2);
+    else if (tut.step === 2 && (tut.dashUsed || tut.stepT >= 5)) this.setTutorialStep(3);
+  }
+
+  endTutorial(completed) {
+    if (!this.tutorial) return;
+    this.tutorial = null;
+    this.app.classList.remove("tutoring");
+    this.hideTutCard();
+    this.obstacles = this.obstacles.filter((o) => !o.tut);
+    this.coins = this.coins.filter((c) => c.z > -40);
+    this.player.invulnT = Math.max(this.player.invulnT, 1.0);
+    this.spawnT = 1.1;
+    this.lastSpawnAt = null;
+    this.prevFree = [0, 1, 2];
+    this.prevLastDz = 0;
+    this.patternCount = 0;
+    if (completed) {
+      store.markTutorialDone();
+      this.showTutCard("✓", t("tutDone"));
+      setTimeout(() => this.hideTutCard(), 900);
+      this.showCtrlHint(4.0);
+      audio.sfx("buy");
+    } else {
+      store.markTutorialDone();
+      this.showCtrlHint(3.5);
+      audio.sfx("ui");
+    }
   }
 
   changeLang(lang) {
@@ -355,6 +533,8 @@ class Game {
     this.dom.titleBest.textContent = fmt(store.profile().best);
     this.dom.titleCoins.textContent = fmt(store.profile().coins);
     this.dom.hudBest.textContent = fmt(store.profile().best);
+    this.renderGoal();
+    this.syncTutorialToggle();
     this.syncStaticLabels();
     document.querySelectorAll("#langSeg button").forEach((b) => b.classList.toggle("on", b.dataset.lang === getLang()));
     this.stopWorldAudio();
@@ -371,7 +551,9 @@ class Game {
     this.setPanel("play");
     cg.gameplayStart();
     audio.startMusic();
-    this.showHint();
+    this.hideHint();
+    this.showCtrlHint(4.5);
+    if (this.shouldTutorial()) this.startTutorial();
     this.requestWakeLock();
   }
 
@@ -419,6 +601,10 @@ class Game {
     this.prevLastDz = 0;
     this.lastSpawnAt = null;
     this.recentWaves = [];
+    this.tutorial = null;
+    this.app.classList.remove("tutoring");
+    this.hideTutCard();
+    this.hideCtrlHint();
     this.revived = false;
     this.doubled = false;
     this.coinsBanked = 0;
@@ -477,9 +663,14 @@ class Game {
     this.refreshAdButtons();
     if (this.isNewBest) cg.happytime();
 
+    this.hideTutCard();
+    this.hideCtrlHint();
+    this.app.classList.remove("tutoring");
     setTimeout(() => {
-      if (this.state === "over") this.setPanel("over");
-    }, 620);
+      if (this.state !== "over") return;
+      this.setPanel("over");
+      this.overShownAt = performance.now();
+    }, 650);
   }
 
   quitToTitle() {
@@ -829,7 +1020,9 @@ class Game {
     if (next === p.lane) return;
     p.lane = next;
     p.roll = dir * 0.55;
+    p.sq = 1.0;
     audio.sfx("lane");
+    this.ring(this.px(p.lanePos, 0), this.base - this.laneW * 0.16, "#9ff6ff", 8);
   }
 
   dash() {
@@ -839,6 +1032,11 @@ class Game {
     if (p.dashCd > 0 || this.overdriveActive) return;
     p.dashCd = DASH_CD;
     p.phaseT = PHASE_TIME;
+    p.sq = 1.7;
+    if (this.tutorial && this.tutorial.step === 2) {
+      this.tutorial.dashUsed = true;
+      if (this.tutorial.barrier) this.tutorial.barrier.hit = true;
+    }
     audio.sfx("dash");
     this.ring(this.px(p.lanePos, 0), this.base - this.laneW * 0.28, "#6ff2ff", 14);
     for (let i = 0; i < 10; i++) {
@@ -1211,6 +1409,7 @@ class Game {
     // lane smoothing
     p.lanePos = lerp(p.lanePos, p.lane, 1 - Math.pow(0.0008, dt));
     p.roll = lerp(p.roll, 0, 1 - Math.pow(0.02, dt));
+    p.sq = lerp(p.sq || 0, 0, 1 - Math.pow(0.0004, dt));   // squash & stretch decay
     p.bob += dt * 6;
 
     // timers
@@ -1248,9 +1447,13 @@ class Game {
       });
     }
 
-    // spawning
-    this.spawnT -= dt;
-    if (this.spawnT <= 0) this.spawnPattern();
+    // spawning: the onboarding script owns the field for its 15 seconds
+    if (this.tutorial) {
+      this.updateTutorial(dt);
+    } else {
+      this.spawnT -= dt;
+      if (this.spawnT <= 0) this.spawnPattern();
+    }
 
     this.updateObjects(dt);
   }
@@ -1373,6 +1576,7 @@ class Game {
   collectCoin(c, viaMagnet) {
     const val = 1;
     this.coinsRun += val;
+    if (this.tutorial && this.tutorial.step === 1) this.tutorial.coins += 1;
     this.combo += 1;
     this.mult = Math.min(8, 1 + Math.floor(this.combo / 3));
     this.comboT = 3.2;
@@ -2447,6 +2651,8 @@ class Game {
     }
 
     ctx.translate(x, y);
+    const sq = clamp(p.sq || 0, 0, 1.7);
+    if (sq > 0.01) ctx.scale(1 + sq * 0.10, 1 - sq * 0.08);
     ctx.rotate(p.roll * 0.18);
     ctx.globalAlpha = alpha * (phasing ? 0.62 : 1);
     this.drawShip(ctx, skin, 0, 0, k * (this.overdriveActive ? 1.06 : 1), {

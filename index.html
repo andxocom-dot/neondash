@@ -67,6 +67,20 @@
 
   <div class="hintbar" id="hintbar" role="status"></div>
 
+  <div class="ctrlhint" id="ctrlHint" aria-hidden="true">
+    <div class="ck desk"><span class="keys"><kbd>←</kbd><kbd>→</kbd><em>A</em><em>D</em></span><span data-i18n="ctlMove">Change lane</span></div>
+    <div class="ck desk"><kbd>SPACE</kbd><span data-i18n="ctlDash">Phase dash</span></div>
+    <div class="ck touch"><span class="gest">⇄</span><span data-i18n="ctlTapHint">Swipe or tap left / right</span></div>
+    <div class="ck touch"><span class="gest">⇡</span><span data-i18n="ctlDashHint">Swipe up or press DASH</span></div>
+  </div>
+
+  <div class="tutcard" id="tutCard" role="status">
+    <div class="tut-ico" id="tutIco" aria-hidden="true"></div>
+    <div class="tut-text" id="tutText"></div>
+  </div>
+
+  <button class="skipbtn" id="btnSkip" type="button" data-i18n-aria="ariaSkip"><span data-i18n="tutSkip">SKIP</span></button>
+
   <!-- boot -->
   <section class="overlay show" data-overlay="boot">
     <div class="boot">
@@ -88,6 +102,12 @@
         <div class="stat-chips">
           <div class="chip"><span data-i18n="best">Best</span><b id="titleBest">0</b></div>
           <div class="chip gold"><span data-i18n="coins">Coins</span><b id="titleCoins">0</b></div>
+        </div>
+
+        <div class="goal" id="titleGoal" hidden>
+          <div class="goal-top"><span data-i18n="nextGoal">Next unlock</span><b id="titleGoalName"></b></div>
+          <div class="goal-bar"><i id="titleGoalBar"></i></div>
+          <div class="goal-note" id="titleGoalNote"></div>
         </div>
 
         <button class="btn btn-primary play" id="btnPlay" type="button" data-i18n="play">Play</button>
@@ -127,6 +147,7 @@
         <div class="li touch"><span data-i18n="ctlDash">Phase dash</span><span data-i18n="ctlDashHint">Swipe up or press DASH</span></div>
         <div class="li"><span data-i18n="ctlGoal">Dodge gates, dash barriers, chain combos</span><span></span></div>
       </div>
+      <button class="btn btn-ghost tut-toggle" id="btnTut" type="button"></button>
       <button class="btn btn-primary" id="btnHowBack" type="button" data-i18n="back">Back</button>
     </div>
   </section>

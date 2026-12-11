@@ -66,6 +66,7 @@ export default {
   overRevived: "Run continued",
   tapToRetry: "Tap anywhere or press SPACE to retry",
   nextGoal: "Next unlock",
+  goalReady: "Ready to buy in the Hangar",
   coinsLeft: "{n} coins to go",
   saved: "Save complete",
   allMaxed: "Everything unlocked",

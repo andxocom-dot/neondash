@@ -65,6 +65,7 @@ export default {
   overRevived: "이어서 달렸습니다",
   tapToRetry: "화면을 탭하거나 SPACE로 즉시 재시작",
   nextGoal: "다음 해금",
+  goalReady: "격납고에서 구매 가능",
   coinsLeft: "코인 {n}개 남음",
   saved: "저장 완료",
   allMaxed: "모든 해금 완료",

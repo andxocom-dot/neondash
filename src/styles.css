@@ -342,6 +342,7 @@ canvas#stage{
   padding:calc(11px * var(--u)) 16px;border-radius:calc(13px * var(--u));background:rgba(255,255,255,.055);
   border:1px solid rgba(160,140,255,.24);color:var(--ink-2);
   font-size:13px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;
+  min-height:38px;
 }
 .btn-ghost:hover{background:rgba(255,255,255,.1);color:#fff;border-color:rgba(160,140,255,.45)}
 .btn-ad{
@@ -563,3 +564,68 @@ canvas#stage{
 #app.reduce-motion .ambient i,
 #app.reduce-motion .btn-primary.play{animation:none!important}
 #app.reduce-motion .fx-scan{display:none}
+
+/* ---------- in-run guidance (stage 2) ---------- */
+.ctrlhint{
+  position:absolute;z-index:7;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));
+  transform:translate(-50%,6px);
+  display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;
+  padding:8px 14px;border-radius:14px;
+  background:rgba(8,5,20,.72);border:1px solid rgba(160,140,255,.24);
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity .25s ease,transform .25s ease;
+  max-width:92vw;
+}
+.ctrlhint.on{opacity:1;visibility:visible;transform:translate(-50%,0)}
+.ctrlhint .ck{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:800;letter-spacing:.04em;color:#d7ecff;white-space:nowrap}
+.ctrlhint .ck .keys{display:flex;gap:3px;align-items:center}
+.ctrlhint kbd{
+  font-family:var(--font-num);font-size:12px;padding:3px 7px;border-radius:6px;
+  background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);color:#fff;
+}
+.ctrlhint em{
+  font-style:normal;font-family:var(--font-num);font-size:12px;padding:3px 7px;border-radius:6px;
+  background:rgba(111,242,255,.12);border:1px solid rgba(111,242,255,.3);color:var(--cy);
+}
+.ctrlhint .gest{font-size:16px;color:var(--cy);line-height:1}
+#app.is-touch .ctrlhint .desk{display:none}
+#app:not(.is-touch) .ctrlhint .touch{display:none}
+#app:not([data-panel="play"]) .ctrlhint{opacity:0;visibility:hidden}
+
+.tutcard{
+  position:absolute;z-index:8;left:50%;top:calc(96px + env(safe-area-inset-top));
+  transform:translate(-50%,-6px);
+  display:flex;align-items:center;gap:10px;
+  padding:10px 16px;border-radius:14px;
+  background:linear-gradient(160deg,rgba(30,22,60,.92),rgba(8,6,20,.9));
+  border:1px solid rgba(120,240,255,.34);
+  box-shadow:0 14px 34px rgba(0,0,0,.5),0 0 26px rgba(111,242,255,.16);
+  opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity .2s ease,transform .2s ease;
+  max-width:92vw;
+}
+.tutcard.on{opacity:1;visibility:visible;transform:translate(-50%,0)}
+.tutcard .tut-ico{font-size:20px;line-height:1;color:var(--cy);min-width:22px;text-align:center}
+.tutcard .tut-text{font-size:14px;font-weight:800;letter-spacing:.02em;color:#eaf6ff}
+
+.skipbtn{
+  position:absolute;z-index:8;right:calc(12px + env(safe-area-inset-right));top:calc(84px + env(safe-area-inset-top));
+  display:none;align-items:center;justify-content:center;
+  padding:9px 14px;border-radius:999px;cursor:pointer;
+  background:rgba(8,5,20,.82);border:1px solid rgba(160,140,255,.34);
+  color:var(--ink-2);font-family:inherit;font-size:12px;font-weight:900;letter-spacing:.12em;
+  min-height:38px;min-width:64px;
+}
+.skipbtn:hover{color:#fff;border-color:rgba(160,140,255,.6)}
+#app.tutoring[data-panel="play"] .skipbtn{display:inline-flex}
+
+/* next-unlock goal on the title */
+.goal{width:100%;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(160,140,255,.18)}
+.goal[hidden]{display:none}
+.goal-top{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);font-weight:800}
+.goal-top b{font-size:13px;color:#fff;letter-spacing:.02em;text-transform:none}
+.goal-bar{height:6px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;margin:7px 0 5px}
+.goal-bar i{display:block;height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,var(--cy),var(--vd,var(--vi)));box-shadow:0 0 12px rgba(111,242,255,.55);transition:width .3s ease}
+.goal-note{font-size:12px;color:var(--ink-2);font-weight:700;letter-spacing:.02em}
+.tut-toggle{width:100%;margin-bottom:8px}
