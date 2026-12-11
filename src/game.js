@@ -2304,17 +2304,17 @@ class Game {
       const a = clamp(p * 1.15, 0.05, 0.85) * (0.60 + 0.40 * bob);
       const tint = l.warm ? theme.sun[0] : theme.edge;
       // stacked soft discs instead of one hard circle: reads as a glow, not a bubble
-      ctx.fillStyle = rgba(tint, a * 0.07);
+      ctx.fillStyle = rgba(tint, a * 0.11);
       ctx.beginPath();
       ctx.arc(x, y, r * 2.6, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = rgba(tint, a * 0.16);
+      ctx.fillStyle = rgba(tint, a * 0.24);
       ctx.beginPath();
       ctx.arc(x, y, r * 1.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = rgba("#ffffff", Math.min(0.95, a * 1.25));
+      ctx.fillStyle = rgba("#ffffff", Math.min(1, a * 1.5));
       ctx.beginPath();
-      ctx.arc(x, y, Math.max(0.5, r * 0.34), 0, Math.PI * 2);
+      ctx.arc(x, y, Math.max(0.6, r * 0.45), 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
