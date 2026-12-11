@@ -132,11 +132,14 @@ canvas#stage{
 }
 .sectorchip b{font-family:var(--font-num);font-size:15px;color:#fff}
 .combochip{
+  display:inline-flex;align-items:baseline;gap:4px;
   padding:4px 10px;border-radius:999px;font-family:var(--font-num);font-weight:800;font-size:14px;
   color:#1a0a13;background:linear-gradient(135deg,var(--gd),#ffb347);
   box-shadow:0 0 22px rgba(255,212,121,.45);
   transform:scale(.6);opacity:0;transition:transform .18s cubic-bezier(.2,1.5,.4,1),opacity .18s;
 }
+.combochip .lbl{font-size:9px;letter-spacing:.14em;text-transform:uppercase;font-weight:900;opacity:.72}
+.combochip b{font-weight:900;font-variant-numeric:tabular-nums}
 .combochip.on{transform:scale(1);opacity:1}
 
 .right .pills{display:flex;flex-direction:column;gap:6px;align-items:flex-end}
@@ -431,6 +434,19 @@ canvas#stage{
 .adnote{font-size:12px;color:var(--dim);text-align:center;letter-spacing:.02em;line-height:1.4}
 .retry-hint{font-size:12px;color:rgba(201,194,228,.75);text-align:center;margin-top:8px;letter-spacing:.02em}
 
+/* result screen: only the stats scroll; the retry footer is always on screen.
+   A CrazyGames result view can carry two rewarded buttons, so on short
+   viewports the footer must never be pushed past the bottom edge. */
+.panel-over{display:flex;flex-direction:column;overflow:hidden}
+.panel-over .over-body{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;padding-right:2px}
+.panel-over .over-body::-webkit-scrollbar{width:6px}
+.panel-over .over-body::-webkit-scrollbar-thumb{background:rgba(160,140,255,.3);border-radius:99px}
+.retry-foot{flex:0 0 auto;position:relative;z-index:1;padding-top:2px}
+.over-nav{margin-top:9px}
+/* only when the stats really scroll does the footer need to cover them */
+.panel-over.scrolled .retry-foot{
+  background:linear-gradient(180deg,rgba(10,7,24,0) 0%,rgba(10,7,24,.88) 24%,rgba(10,7,24,.97) 100%)}
+
 /* hangar */
 .hangar-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:calc(10px * var(--u))}
 .wallet{display:flex;align-items:center;gap:5px;font-family:var(--font-num);font-weight:800;color:var(--gd);font-size:15px}
@@ -526,7 +542,7 @@ canvas#stage{
   .btn-ghost{padding:8px 12px;font-size:12px}
   .iconbtn{padding:6px 9px}
   .stat-chips{margin-top:0}
-  .res-grid{margin:6px 0;gap:5px}
+  .res-grid{margin:5px 0;gap:5px}
   .res{padding:5px 4px}
   .res b{font-size:14px;margin-top:1px}
   .bigscore{font-size:40px;margin:4px 0 2px}
@@ -534,15 +550,28 @@ canvas#stage{
   .verdict-sub{font-size:13px;margin-top:2px}
   .legend{gap:5px;margin:8px 0;padding:10px 12px}
   .legend .li{font-size:12.5px}
-  .adzone{gap:5px;margin-bottom:6px}
-  .adnote{display:none}
-  .retry-hint{display:none}
+  .adzone{
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:6px}
+  .adzone .adnote{display:none}
+  /* a rewarded label must fit its half of the row, in any language */
+  .btn-ad{padding:9px 10px;font-size:12px;letter-spacing:.03em;gap:6px}
+  .btn-ad span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .retry-hint{font-size:12px;margin-top:4px}
+  .retry-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:0}
+  .retry-foot #btnRetry{flex:1 1 150px;min-width:0;padding:10px 12px}
+  .retry-foot .over-nav{margin-top:0;flex:0 0 auto;width:auto;gap:6px}
+  .retry-foot .over-nav .btn{flex:0 0 auto;padding:9px 12px}
+  .retry-hint{flex:1 1 100%;margin-top:2px}
+  .panel-over .over-body{padding-right:1px;padding-bottom:6px}
   .hangar-foot{margin-top:6px}
   .shipcard canvas{height:32px}
   .upg{padding:5px 8px}
   .shipcard{padding:6px 4px 5px}
   .pause-stats{margin:8px 0}
   .hintbar{font-size:12px;padding:6px 11px;top:calc(56px + env(safe-area-inset-top))}
+  /* the control hint belongs under the HUD, never over the ship or a barrier */
+  .ctrlhint{top:calc(88px + env(safe-area-inset-top));padding:6px 12px;gap:8px}
+  .ctrlhint .ck{font-size:12px}
 }
 @media (max-height: 470px){
   .logo{font-size:32px}
@@ -567,8 +596,8 @@ canvas#stage{
 
 /* ---------- in-run guidance (stage 2) ---------- */
 .ctrlhint{
-  position:absolute;z-index:7;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));
-  transform:translate(-50%,6px);
+  position:absolute;z-index:7;left:50%;top:calc(84px + 16px * var(--u) + env(safe-area-inset-top));
+  transform:translate(-50%,-6px);
   display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;
   padding:8px 14px;border-radius:14px;
   background:rgba(8,5,20,.72);border:1px solid rgba(160,140,255,.24);
@@ -636,8 +665,8 @@ canvas#stage{
 .history b{color:var(--ink-2);font-family:var(--font-num);font-weight:700}
 .history .hd{color:var(--dim);font-weight:800;letter-spacing:.1em;text-transform:uppercase;margin-right:6px}
 @media (max-height: 600px){
-  .goal-over{margin:2px 0 6px}
-  .history{margin:0 0 6px;font-size:12px}
+  .goal-over{margin:2px 0 4px}
+  .history{margin:0 0 4px;font-size:12px}
 }
 
 /* ---------- compact hangar (five ships + five upgrades) ---------- */
@@ -646,18 +675,38 @@ canvas#stage{
   .shipcard .nm{font-size:12px}
   .shipcard .badge{font-size:12px;top:3px;right:3px;padding:2px 4px}
   .shipgrid{gap:5px;margin-bottom:8px}
-  .upg{padding:5px 8px;margin-bottom:0;gap:7px}
-  .upg .ds{display:none}
-  .upg .ico{width:26px;height:26px}
+  .upg{padding:4px 8px;margin-bottom:0;gap:8px}
+  .upg .ds{font-size:12px;margin-top:1px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .upg .ico{width:24px;height:24px}
   .upg .nm{font-size:12px}
-  .upg .nm{white-space:normal;overflow:visible;line-height:1.15}
-  .pips{margin-top:3px}
-  .buy{min-width:58px;padding:7px 8px;font-size:12px;min-height:38px}
-  /* five upgrades need two columns once the viewport gets short */
-  #upgList{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .upg .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.15}
+  .pips{margin-top:1px}
+  .pip{height:3px;width:14px}
+  .buy{min-width:56px;padding:6px 8px;font-size:12px;min-height:35px}
+  /* one row per upgrade keeps the one-line description readable at 720p and below */
+  #upgList{display:grid;grid-template-columns:1fr;gap:4px}
   #upgList .upg{min-width:0}
   .hangar-foot{margin-top:6px}
   .hangar-head{margin-bottom:8px}
+}
+
+/* 800x450 hangar: keep five upgrade rows AND their one-line description inside
+   the panel (must come after the 720px block it refines). */
+@media (max-height: 470px){
+  .shipcard canvas{height:22px}
+  .shipcard .nm{font-size:12px}
+  .shipgrid{gap:4px;margin-bottom:3px}
+  .hangar-head{margin-bottom:3px}
+  .upg{padding:2px 7px 4px}
+  #upgList{gap:3px}
+  .hangar-foot{margin-top:1px}
+  /* 450px result: drop the weekly footnote and the goal bar so score, both
+     reward buttons, RETRY and its hint all fit without scrolling */
+  .adzone .adnote{display:none}
+  #overHistory{display:none}
+  .goal-over .goal-bar{display:none}
+  .goal-over{padding:6px 10px}
+  .res-grid{margin:4px 0}
 }
 
 /* ---------- settings ---------- */

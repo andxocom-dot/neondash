@@ -90,7 +90,7 @@ export const UPGRADES = [
   },
   {
     id: "dash",
-    icon: "bolt",
+    icon: "dash",
     max: 4,
     cost: (lvl) => 650 + lvl * 700,
     descKey: "upgDashDesc",
@@ -98,7 +98,7 @@ export const UPGRADES = [
   },
   {
     id: "turbo",
-    icon: "shield",
+    icon: "turbo",
     max: 3,
     cost: (lvl) => 1400 + lvl * 1600,
     descKey: "upgTurboDesc",

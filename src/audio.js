@@ -22,6 +22,7 @@ export class AudioEngine {
     this.sfxBus = null;
     this.ducked = false;
     this.hyper = false;
+    this.musicLevel = 0.9;   // target level of the music bus (title uses a quieter one)
     this.volume = 0.62;   // master volume (0..1), persisted by the settings screen
     this._lastCoin = 0;
   }
@@ -91,14 +92,26 @@ export class AudioEngine {
     g.setTargetAtTime(this.muted ? 0 : this.volume, now, 0.03);
   }
 
-  /** Ads / tab-hidden: keep state, just silence. */
+  /** Ads / tab-hidden / pause: keep state, just silence (or restore the level). */
   duck(on) {
     if (!this.ready) return;
     this.ducked = !!on;
+    this.setMusicGain(on ? 0.0001 : this.musicLevel);
+  }
+
+  setMusicGain(v) {
+    if (!this.ready || !this.musicBus) return;
     const g = this.musicBus.gain;
     const now = this.ctx.currentTime;
     g.cancelScheduledValues(now);
-    g.setTargetAtTime(on ? 0.0001 : 0.9, now, 0.08);
+    g.setTargetAtTime(v, now, 0.08);
+  }
+
+  /** Music bus level while not ducked: 0.9 in a run, ~0.3 on the title. */
+  setMusicLevel(v) {
+    const n = Math.max(0.0001, Math.min(1, Number(v)));
+    this.musicLevel = Number.isFinite(n) ? n : 0.9;
+    if (!this.ducked) this.setMusicGain(this.musicLevel);
   }
 
   setSector(sector) {
@@ -113,9 +126,14 @@ export class AudioEngine {
   }
 
   /* ---------------- music ---------------- */
-  startMusic() {
+  startMusic(level) {
+    if (typeof level === "number") this.musicLevel = Math.max(0.0001, Math.min(1, level));
     if (!this.ensure()) return;
     this.unlock();
+    // Starting music always clears a leftover duck: a pause that ended in
+    // "quit" (or an interrupted ad) used to leave the bus at 0.0001 forever.
+    this.ducked = false;
+    this.setMusicGain(this.musicLevel);
     if (this.musicOn) return;
     this.musicOn = true;
     this.step = 0;

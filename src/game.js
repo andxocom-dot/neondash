@@ -21,6 +21,8 @@ const PHASE_TIME = 0.3;
 const OVERDRIVE_TIME = 6.5;
 const MAX_PARTICLES = 420;
 const MIDGAME_EVERY = 2;
+const MUSIC_RUN = 0.9;     // music bus level during a run
+const MUSIC_TITLE = 0.34;  // quieter loop behind the title/menus
 const HYPER_EVERY = 180;   // a bonus section every 3 minutes
 const HYPER_TIME = 15;
 
@@ -230,7 +232,7 @@ class Game {
 
   cacheDom() {
     const ids = [
-      "hudScore", "hudBest", "hudSector", "hudCombo", "hudCoins", "hudBuffs", "hudGauge", "hudGaugePct",
+      "hudScore", "hudBest", "hudSector", "hudCombo", "hudComboN", "hudCoins", "hudBuffs", "hudGauge", "hudGaugePct",
       "hudGaugeWrap", "btnSound", "btnSound2", "soundLabel", "btnPause", "btnDash",
       "titleBest", "titleCoins", "btnPlay", "btnHangar", "btnHow", "legend", "langSeg",
       "pauseScore", "pauseSector", "pauseCoins", "btnResume", "btnQuit", "btnPauseSound",
@@ -439,7 +441,7 @@ class Game {
     if (!el) return;
     const runs = store.profile().week.runs || [];
     if (!runs.length) { el.textContent = ""; return; }
-    el.innerHTML = `<span class="hd">${t("weekly")}</span>` +
+    el.innerHTML = `<span class="hd">${t("weeklyBest")}</span>` +
       runs.map((r, i) => `<b>${i + 1}) ${fmt(r.s)}</b>`).join(" · ");
   }
 
@@ -487,6 +489,8 @@ class Game {
     this.dom.tutIco.textContent = icon;
     this.dom.tutText.textContent = text;
     this.dom.tutCard.classList.add("on");
+    // the card says the same thing: never print the control panel behind it
+    this.hideCtrlHint();
   }
 
   hideTutCard() {
@@ -496,6 +500,7 @@ class Game {
   showCtrlHint(seconds) {
     const el = this.dom.ctrlHint;
     if (!el) return;
+    this.hideHint();   // one control message at a time
     el.classList.add("on");
     clearTimeout(this._ctrlT);
     if (seconds) this._ctrlT = setTimeout(() => el.classList.remove("on"), seconds * 1000);
@@ -517,7 +522,7 @@ class Game {
     this.app.classList.add("tutoring");
     this.tutorial = { step: -1, stepT: 0, coins: 0, coinsNeed: 0, lane0: this.player.lane, barrier: null, dashUsed: false };
     this.player.invulnT = 0.3;
-    this.showCtrlHint(0);   // stays up for the whole tutorial
+    this.hideCtrlHint();   // the tutorial card carries the same words
     this.setTutorialStep(0);
   }
 
@@ -578,12 +583,12 @@ class Game {
     if (completed) {
       store.markTutorialDone();
       this.showTutCard("✓", t("tutDone"));
-      setTimeout(() => this.hideTutCard(), 900);
-      this.showCtrlHint(4.0);
+      // let the "complete" card finish before the control panel replaces it
+      setTimeout(() => { this.hideTutCard(); this.showCtrlHint(2.5); }, 900);
       audio.sfx("buy");
     } else {
       store.markTutorialDone();
-      this.showCtrlHint(3.5);
+      this.showCtrlHint(2.5);
       audio.sfx("ui");
     }
   }
@@ -664,10 +669,18 @@ class Game {
     this.syncStaticLabels();
     document.querySelectorAll("#langSeg button").forEach((b) => b.classList.toggle("on", b.dataset.lang === getLang()));
     this.stopWorldAudio();
+    this.startMenuMusic();
   }
 
   stopWorldAudio() {
     audio.stopMusic();
+  }
+
+  /** Quiet loop behind the title/menus once the player has made a gesture. */
+  startMenuMusic() {
+    if (!audio.ready) return;            // no gesture yet: audio stays untouched
+    if (audio.musicOn) { audio.setMusicLevel(MUSIC_TITLE); return; }
+    audio.startMusic(MUSIC_TITLE);
   }
 
   /* ---------------- run lifecycle ---------------- */
@@ -676,9 +689,9 @@ class Game {
     this.resetRun();
     this.setPanel("play");
     cg.gameplayStart();
-    audio.startMusic();
+    audio.startMusic(MUSIC_RUN);
     this.hideHint();
-    this.showCtrlHint(4.5);
+    this.showCtrlHint(2.5);
     if (this.shouldTutorial()) this.startTutorial();
     this.requestWakeLock();
   }
@@ -779,7 +792,8 @@ class Game {
     this.dom.overVerdict.textContent = this.isNewBest ? t("newBest") : t("gameOver");
     this.dom.overVerdict.classList.toggle("newbest", !!this.isNewBest);
     const reasonKey = {
-      gate: "overGate", barrier: "overBarrier", beam: "overBeam", drone: "overDrone", revived: "overRevived",
+      gate: "overGate", barrier: "overBarrier", beam: "overBeam",
+      sweeper: "overSweeper", revived: "overRevived",
     }[this.deathReason] || "gameOver";
     this.dom.overSub.textContent = t(reasonKey);
     this.dom.overScore.textContent = fmt(this.score);
@@ -804,7 +818,16 @@ class Game {
       if (this.state !== "over") return;
       this.setPanel("over");
       this.overShownAt = performance.now();
+      this.syncOverScroll();
     }, 650);
+  }
+
+  /** The result footer covers scrolled stats only when they actually overflow. */
+  syncOverScroll() {
+    const panel = document.querySelector('.overlay[data-overlay="over"] .panel-over');
+    const body = panel && panel.querySelector(".over-body");
+    if (!panel || !body) return;
+    panel.classList.toggle("scrolled", body.scrollHeight > body.clientHeight + 1);
   }
 
   quitToTitle() {
@@ -816,6 +839,7 @@ class Game {
       this.coinsRun = 0;
       cg.gameplayStop();
     }
+    audio.duck(false);   // a pause must not leave the music bus silenced
     this.stopWorldAudio();
     this.releaseWakeLock();
     this.showTitle();
@@ -907,7 +931,7 @@ class Game {
     this.lastSpawnAt = null;
     this.setPanel("play");
     cg.gameplayStart();
-    audio.startMusic();
+    audio.startMusic(MUSIC_RUN);
     this.showHint();
     this.requestWakeLock();
     this.toast(t("overRevived"), "good");
@@ -988,6 +1012,8 @@ class Game {
         magnet: '<path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/>',
         bolt: '<path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/>',
         shield: '<path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z"/>',
+        dash: '<path d="M5 6l6 6-6 6M13 6l6 6-6 6"/>',
+        turbo: '<path d="M12 21a5 5 0 0 0 5-5c0-2-1.2-3.6-2.4-5.2C13.4 9 12.6 6.4 12 3c-.6 3.4-1.4 6-2.6 7.8C8.2 12.4 7 14 7 16a5 5 0 0 0 5 5z"/><path d="M12 21a2 2 0 0 1-2-2c0-1.4 2-4 2-4s2 2.6 2 4a2 2 0 0 1-2 2z"/>',
       }[up.icon];
       row.innerHTML = `
         <div class="ico"><svg viewBox="0 0 24 24">${icon}</svg></div>
@@ -1086,7 +1112,14 @@ class Game {
       fn();
     });
     // One shared first-input unlock: AudioContext may start suspended.
-    const unlockOnce = () => { audio.unlock(); window.removeEventListener("pointerdown", unlockOnce); window.removeEventListener("keydown", unlockOnce); };
+    const unlockOnce = () => {
+      audio.unlock();
+      // The first gesture opens the audio device: give the menus a quiet loop
+      // instead of dead silence (a run raises the same bus to full level).
+      if (this.state !== "play") this.startMenuMusic();
+      window.removeEventListener("pointerdown", unlockOnce);
+      window.removeEventListener("keydown", unlockOnce);
+    };
     window.addEventListener("pointerdown", unlockOnce);
     window.addEventListener("keydown", unlockOnce);
 
@@ -1901,7 +1934,7 @@ class Game {
 
     const comboOn = this.mult > 1;
     this.dom.hudCombo.classList.toggle("on", comboOn);
-    set(this.dom.hudCombo, "x" + this.mult);
+    set(this.dom.hudComboN || this.dom.hudCombo, "x" + this.mult);
 
     const g = Math.floor(this.gauge);
     this.dom.hudGauge.style.width = clamp(this.gauge, 0, 100) + "%";
@@ -1946,9 +1979,11 @@ class Game {
     this.laneW = Math.min(this.W * (portrait ? 0.265 : 0.25), this.H * 0.265, 255);
     this.zBot = FOCAL / ((this.H + 60 - this.horizon) / (this.base - this.horizon)) - FOCAL;
     this.buildStars();
+    this.buildSideLights();
     this.bg = null;
     this.bgTheme = null;
     if (this.theme) this.buildBackdrop(this.theme);
+    if (this.state === "over") this.syncOverScroll();
   }
 
   buildStars() {
@@ -2188,6 +2223,103 @@ class Game {
     ctx.restore();
   }
 
+  /* Fixed-seed scenery for the outer lanes: same layout every resize, so the
+     decoration never flickers between frames. */
+  buildSideLights() {
+    let seed = 80211;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+    this.sideLights = [];
+    for (let i = 0; i < 26; i++) {
+      this.sideLights.push({
+        side: i % 2 ? 1 : -1,
+        k: 2.55 + rnd() * 2.3,        // lateral distance in lane widths
+        z0: rnd() * SPAWN_Z,
+        sp: 0.5 + rnd() * 0.55,       // how fast it drifts toward the camera
+        r: 0.7 + rnd() * 1.5,
+        ph: rnd() * Math.PI * 2,
+        warm: i % 3 === 0,          // a few pink/gold sparks among the cyan ones
+      });
+    }
+  }
+
+  /** Outer-lane life: neon guide rails and floating lights either side of the
+      circuit. Render-only, so the fixed 60 Hz step and its determinism are
+      untouched. */
+  drawSideDecor(theme) {
+    if (!this.sideLights) this.buildSideLights();
+    const ctx = this.ctx, H = this.H;
+    const d = this.rDist == null ? this.distance : this.rDist;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+
+    /* two dashed guide rails per side, flowing toward the camera */
+    const rails = [
+      { k: 2.30, gap: 250, len: 0.50, w: 2.6, a: 0.50 },
+      { k: 3.45, gap: 340, len: 0.38, w: 1.7, a: 0.26 },
+    ];
+    ctx.lineCap = "round";
+    for (const rail of rails) {
+      const off = d % rail.gap;
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 10; i++) {
+          const z1 = i * rail.gap + (rail.gap - off) - 220;   // reach the bottom edge
+          if (z1 > SPAWN_Z * 0.95) break;
+          const z2 = z1 + rail.gap * rail.len;
+          const p1 = this.sc(z1);
+          const p2 = this.sc(z2);
+          if (p1 < 0.05) break;
+          const xa = this.cx + side * this.laneW * rail.k * p1, ya = this.py(z1);
+          const xb = this.cx + side * this.laneW * rail.k * p2, yb = this.py(z2);
+          const a = clamp(p1 * 1.2, 0.03, 1) * rail.a;
+          // soft bloom, then the bright core: two strokes read as neon without a
+          // per-dash shadowBlur (this runs 36 times a frame)
+          ctx.strokeStyle = rgba(theme.edge, a * 0.28);
+          ctx.lineWidth = Math.max(1.6, rail.w * p1 * 2.6);
+          ctx.beginPath();
+          ctx.moveTo(xa, ya);
+          ctx.lineTo(xb, yb);
+          ctx.stroke();
+          ctx.strokeStyle = rgba(theme.edge, a);
+          ctx.lineWidth = Math.max(0.8, rail.w * p1);
+          ctx.beginPath();
+          ctx.moveTo(xa, ya);
+          ctx.lineTo(xb, yb);
+          ctx.stroke();
+        }
+      }
+    }
+
+    /* floating side lights: hover in place, drift in, loop at the horizon */
+    const range = SPAWN_Z + 260;
+    for (const l of this.sideLights) {
+      let z = (l.z0 - d * l.sp) % range;
+      if (z < 0) z += range;
+      z -= 260;
+      const p = this.sc(z);
+      if (p < 0.05) continue;
+      const bob = Math.sin(this.time * 1.6 + l.ph);
+      const x = this.cx + l.side * this.laneW * l.k * p;
+      const y = this.py(z) - H * 0.035 * p + bob * H * 0.012 * p;
+      const r = Math.max(0.6, l.r * 2.4 * p);
+      const a = clamp(p * 1.15, 0.05, 0.85) * (0.60 + 0.40 * bob);
+      const tint = l.warm ? theme.sun[0] : theme.edge;
+      // stacked soft discs instead of one hard circle: reads as a glow, not a bubble
+      ctx.fillStyle = rgba(tint, a * 0.07);
+      ctx.beginPath();
+      ctx.arc(x, y, r * 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = rgba(tint, a * 0.16);
+      ctx.beginPath();
+      ctx.arc(x, y, r * 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = rgba("#ffffff", Math.min(0.95, a * 1.25));
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(0.5, r * 0.34), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   sc(z) { return FOCAL / (FOCAL + z); }
   py(z) {
     const p = this.sc(z);
@@ -2211,6 +2343,7 @@ class Game {
     this.drawParallax(theme);
     this.drawGroundGrid(theme);
     this.drawTrack(theme);
+    this.drawSideDecor(theme);
 
     const items = [];
     for (const o of this.obstacles) items.push({ z: this.zr(o), kind: "o", ref: o });
@@ -2446,7 +2579,7 @@ class Game {
       const aura = ctx.createLinearGradient(0, y - h * 1.15, 0, y);
       aura.addColorStop(0, rgba(color, 0));
       aura.addColorStop(0.55, rgba(color, 0.10));
-      aura.addColorStop(1, rgba(color, 0.28));
+      aura.addColorStop(1, rgba(color, 0.34));
       ctx.fillStyle = aura;
       ctx.fillRect(x0 - postW * 4, y - h * 1.15, x1 - x0 + postW * 8, h * 1.18);
 
@@ -2473,7 +2606,7 @@ class Game {
       /* horizontal laser threads */
       ctx.save();
       ctx.shadowColor = color;
-      ctx.shadowBlur = 14 * p;
+      ctx.shadowBlur = 16 * p;
       const lasers = 6;
       for (let i = 0; i < lasers; i++) {
         const yy = y - h * (0.08 + (i / (lasers - 1)) * 0.84);
@@ -2702,7 +2835,7 @@ class Game {
     if (p < 0.05) return;
     const x = this.px(c.lane, cz);
     const y = this.py(cz) - this.H * 0.035 * p;
-    const r = this.laneW * 0.105 * p;
+    const r = this.laneW * 0.112 * p;
     const spin = this.time * 2.4 + c.seed;
     const w = Math.abs(Math.cos(spin)) * r + r * 0.22;
     const fade = clamp((SPAWN_Z - cz) / 220, 0, 1);
@@ -2710,7 +2843,7 @@ class Game {
     ctx.globalAlpha = fade;
     ctx.translate(x, y);
     ctx.shadowColor = theme.coin;
-    ctx.shadowBlur = 18 * p;
+    ctx.shadowBlur = 22 * p;
     const g = ctx.createLinearGradient(0, -r, 0, r);
     g.addColorStop(0, "#fff6d8");
     g.addColorStop(0.5, theme.coin);
@@ -2853,7 +2986,7 @@ class Game {
     ctx.fill();
     // engine glow pool
     const glow = ctx.createRadialGradient(x, y + k * 0.55, 2, x, y + k * 0.55, k * 1.3);
-    glow.addColorStop(0, rgba(skin.glow, this.overdriveActive ? 0.55 : 0.32));
+    glow.addColorStop(0, rgba(skin.glow, this.overdriveActive ? 0.62 : 0.38));
     glow.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = glow;
     ctx.fillRect(x - k * 1.4, y - k * 0.5, k * 2.8, k * 2.4);
@@ -3094,11 +3227,14 @@ class Game {
       // Live idle scene behind the menus: drifting coins over the circuit.
       this.time += dt;
       this.distance += dt * 150;
+      this.rDist = this.distance;   // the idle scene runs without fixed-step interpolation
       const theme = themeForSector(1 + Math.floor((this.time / 14) % 5));
       this.theme = theme;
       this.drawBackdrop(theme);
       this.drawParallax(theme);
+      this.drawGroundGrid(theme);
       this.drawTrack(theme);
+      this.drawSideDecor(theme);
       this.drawIdleCoins(theme);
       this.drawPlayer(theme);
     } else {
@@ -3116,6 +3252,6 @@ function start() {
   window.addEventListener("resize", () => game.updateMetrics());
   window.addEventListener("orientationchange", () => setTimeout(() => game.updateMetrics(), 120));
   // expose for debugging/automated checks only when explicitly asked
-  if (new URLSearchParams(location.search).has("debug")) window.__neondash = game;
+  if (new URLSearchParams(location.search).has("debug")) { window.__neondash = game; window.__neondashAudio = audio; }
 }
 start();

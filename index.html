@@ -32,7 +32,7 @@
     </div>
     <div class="midcol">
       <div class="sectorchip"><span data-i18n="sector">Sector</span><b id="hudSector">1</b></div>
-      <div class="combochip" id="hudCombo">x1</div>
+      <div class="combochip" id="hudCombo"><span class="lbl" data-i18n="comboLabel">Combo</span><b id="hudComboN">x1</b></div>
     </div>
     <div class="hud-col right">
       <div class="pills">
@@ -179,7 +179,8 @@
 
   <!-- game over -->
   <section class="overlay" data-overlay="over">
-    <div class="panel">
+    <div class="panel panel-over">
+      <div class="over-body">
       <div class="over-head">
         <div class="verdict" id="overVerdict" data-i18n="gameOver">Game Over</div>
         <div class="verdict-sub" id="overSub"></div>
@@ -211,13 +212,16 @@
         <button class="btn btn-ad" id="btnDouble" type="button"><span class="ico" aria-hidden="true">✦</span><span id="doubleLabel" data-i18n="doubleLabel">Double coins</span></button>
         <div class="adnote" id="adnote" data-i18n="adNote">Watch an ad to keep going</div>
       </div>
-
-      <button class="btn btn-primary" id="btnRetry" type="button" data-i18n="retry">Retry</button>
-      <div class="row" style="margin-top:9px">
-        <button class="btn btn-ghost" id="btnOverHangar" type="button" data-i18n="hangar">Hangar</button>
-        <button class="btn btn-ghost" id="btnHome" type="button" data-i18n="home">Home</button>
       </div>
-      <div class="retry-hint" data-i18n="tapToRetry">Tap anywhere or press SPACE to retry</div>
+
+      <div class="retry-foot">
+        <button class="btn btn-primary" id="btnRetry" type="button" data-i18n="retry">Retry</button>
+        <div class="row over-nav">
+          <button class="btn btn-ghost" id="btnOverHangar" type="button" data-i18n="hangar">Hangar</button>
+          <button class="btn btn-ghost" id="btnHome" type="button" data-i18n="home">Home</button>
+        </div>
+        <div class="retry-hint" data-i18n="tapToRetry">Tap anywhere or press SPACE to retry</div>
+      </div>
     </div>
   </section>
 
